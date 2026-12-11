@@ -10,7 +10,7 @@ page, and the URL is retried in the background until it answers. A device that h
 been on a network (fresh image: no saved Wi-Fi, no address) also stays on the welcome page,
 where Wi-Fi is set up on the screen, even though the local voice client would load.
 
-Every page gets the on-screen keyboard (keyboard.js, injected): it slides up whenever a text field
+Every page gets the on-screen keyboard (keyboard.js, injected; pinyin for Chinese): it slides up whenever a text field
 has focus, so pages only use plain <input>s. The welcome page and the configured page, when that is
 served by this device itself (127.0.0.1/localhost: the voice client's settings), may ask us to scan
 for and join Wi-Fi networks through window.webkit.messageHandlers.thinksmart.
@@ -38,6 +38,7 @@ SHARE = '/usr/local/share/thinksmart-kiosk'
 WELCOME = SHARE + '/welcome.html'
 CLIENT_DIR = '/opt/thinksmart/client/current'   # 小麦语音助手（thinksmart-client）装在这里
 KEYBOARD = SHARE + '/keyboard.js'
+TAP_GUARD = SHARE + '/tapguard.js'  # one touch = one press: drops the mouse events WebKitGTK adds after a handled touch
 RETRY_SECONDS = 5
 
 
@@ -439,6 +440,13 @@ def main():
         shell = shell.replace('keyboard: true', 'keyboard: false')
     ucm.add_script(WebKit2.UserScript.new(shell, WebKit2.UserContentInjectedFrames.TOP_FRAME,
                                           WebKit2.UserScriptInjectionTime.START, None, None))
+    # First on every page, before the page's own listeners (fubin0478/thinksmart-view tapguard.js)
+    try:
+        with open(TAP_GUARD, encoding='utf-8') as f:
+            ucm.add_script(WebKit2.UserScript.new(f.read(), WebKit2.UserContentInjectedFrames.ALL_FRAMES,
+                                                  WebKit2.UserScriptInjectionTime.START, None, None))
+    except OSError:
+        pass
     view = WebKit2.WebView(web_context=context, website_policies=policies, user_content_manager=ucm)
     # Dark until the page paints (the client's background): when gpu-watchdog restarts the browser
     # after a GPU fault, the screen dims for a moment instead of flashing white

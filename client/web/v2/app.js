@@ -1624,7 +1624,7 @@ function renderBroadcast() {
       `<div class="minutes bc-chips">${Object.entries(BC_DAYS).map(([k, n]) => `<button data-days="${k}" class="${it.days === k ? 'on' : ''}">${n}</button>`).join('')}</div>` +
       `<div class="minutes bc-week">${[1, 2, 3, 4, 5, 6, 7].map(d => `<button data-wd="${d}" class="${custom ? (it.days.includes(d) ? 'on' : '') : ''}">${WEEK_CN[d - 1]}</button>`).join('')}</div>` +
       `<div class="minutes bc-what">${Object.entries(b.what).map(([k, n]) => `<button data-what="${k}" class="${it.what.includes(k) ? 'on' : ''}">${n}</button>`).join('')}</div>` +
-      (it.what.includes('say') || bc.sayOpen === it.id ? `<input class="bc-say" id="bcSay" maxlength="80" placeholder="念什么，比如：周末要带孩子去上课外班" value="${esc(it.say || '')}">` : '') +
+      (it.what.includes('say') || bc.sayOpen === it.id ? `<input class="bc-say" id="bcSay" data-kb-lang="zh" maxlength="80" placeholder="念什么，比如：周末要带孩子去上课外班" value="${esc(it.say || '')}">` : '') +
       `<div class="bc-acts"><button class="upd-btn" data-test="${it.id}">▶ 现在播一次</button><button class="al-del${armed ? ' armed' : ''}" data-del="${it.id}">${armed ? '确认删除' : '删除'}</button></div></div>`;
   }).join('') : '<p class="opt-note">还没有定时播报：点「＋ 加一条」，或者说「每天早上七点半播报天气」。</p>');
   renderHome();
