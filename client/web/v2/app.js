@@ -3304,3 +3304,63 @@ renderStatus();
 renderThread();
 // after the other scripts (home.js) have added their handlers
 document.addEventListener('DOMContentLoaded', () => { if (demo) demo.start(); else connectEvents(); });
+
+
+/* ---- 设置 → 网络 → DNS 和代理（来自 fubin0478/thinksmart-view 的网络助手；/api/net-cfg） ---- */
+const nc = { cur: null, dns: 'auto', proxy: 'none', busy: false };
+const NC_DNS = [['auto', '自动'], ['223.5.5.5,223.6.6.6', '阿里'], ['119.29.29.29,182.254.116.116', '腾讯'], ['114.114.114.114', '114'], ['custom', '自己填']];
+const NC_PROXY = [['none', '不用'], ['http', 'HTTP'], ['socks5', 'SOCKS5'], ['pac', 'PAC']];
+function ncRender() {
+  const c = nc.cur || {}, d = c.dns || {}, p = c.proxy || {};
+  $('ncSub').textContent = !nc.cur ? '正在读取…' : c.ok === false ? (c.error || '读不到') : c.connected === false ? '没连 Wi‑Fi'
+    : `${c.ssid || ''} · DNS ${d.mode === 'manual' ? (d.servers || []).join('、') : '自动'}${p.mode && p.mode !== 'none' ? ' · 代理 ' + (p.mode === 'pac' ? 'PAC' : `${p.host}:${p.port}`) : ''}`;
+  $('ncDns').innerHTML = NC_DNS.map(([k, n]) => `<button data-ncdns="${k}" class="${nc.dns === k ? 'on' : ''}">${n}</button>`).join('');
+  $('ncProxy').innerHTML = NC_PROXY.map(([k, n]) => `<button data-ncproxy="${k}" class="${nc.proxy === k ? 'on' : ''}">${n}</button>`).join('');
+  $('ncDnsIn').hidden = nc.dns !== 'custom';
+  $('ncProxyIn').hidden = !['http', 'socks5'].includes(nc.proxy);
+  $('ncPacIn').hidden = nc.proxy !== 'pac';
+  $('ncTest').disabled = $('ncSave').disabled = nc.busy;
+}
+async function ncLoad() {
+  if (DEMO !== null) { nc.cur = { ok: true, ssid: '演示 Wi‑Fi', dns: { mode: 'auto' }, proxy: { mode: 'none' } }; return ncRender(); }
+  try { nc.cur = await (await fetch('/api/net-cfg', { cache: 'no-store' })).json(); } catch (e) { nc.cur = { ok: false, error: '读不到' }; }
+  const d = (nc.cur && nc.cur.dns) || {}, p = (nc.cur && nc.cur.proxy) || {};
+  const servers = (d.servers || []).join(',');
+  nc.dns = d.mode === 'manual' ? ((NC_DNS.find(x => x[0] === servers) || ['custom'])[0]) : 'auto';
+  if (nc.dns === 'custom') $('ncDnsText').value = (d.servers || []).join(', ');
+  nc.proxy = p.mode === 'pac' ? 'pac' : p.mode === 'manual' ? (p.scheme === 'socks5' ? 'socks5' : 'http') : 'none';
+  $('ncHost').value = p.host || ''; $('ncPort').value = p.mode === 'manual' ? String(p.port || '') : ''; $('ncPac').value = p.pac_url || '';
+  ncRender();
+}
+function ncBodies() {
+  const servers = (nc.dns === 'custom' ? $('ncDnsText').value : nc.dns).split(/[,，\s]+/).filter(Boolean);
+  const dns = nc.dns === 'auto' ? { mode: 'auto' } : { mode: 'manual', servers };
+  const proxy = nc.proxy === 'none' ? { mode: 'none' } : nc.proxy === 'pac' ? { mode: 'pac', pac_url: $('ncPac').value.trim() }
+    : { mode: 'manual', scheme: nc.proxy, host: $('ncHost').value.trim(), port: Number($('ncPort').value) || 0, keep_password: true };
+  return { dns, proxy };
+}
+async function ncRun(test) {
+  if (nc.busy || DEMO !== null) return;
+  nc.busy = true; ncRender();
+  const { dns, proxy } = ncBodies(), notes = [];
+  try {
+    const steps = test ? [dns.mode === 'manual' && ['test-dns', dns], proxy.mode !== 'none' && ['test-proxy', proxy]].filter(Boolean)
+      : [['set-dns', dns], ['set-proxy', proxy]];
+    if (!steps.length) notes.push('自动 DNS、不用代理：不用试');
+    for (const [action, body] of steps) {
+      const r = await postJson('/api/net-cfg', { action, ...body });
+      if (!r.ok) throw new Error(r.error || '没成功');
+      notes.push(r.summary || r.note || (action.startsWith('test') ? '能用' : '改好了'));
+    }
+    $('ncNote').textContent = notes.join('；');
+    if (!test) toast('网络设置改好了');
+  } catch (e) { $('ncNote').textContent = e.message; toast(e.message, 'error'); }
+  nc.busy = false;
+  if (!test) await ncLoad(); else ncRender();
+}
+$('ncDns').addEventListener('click', e => { const b = e.target.closest('[data-ncdns]'); if (b) { nc.dns = b.dataset.ncdns; ncRender(); } });
+$('ncProxy').addEventListener('click', e => { const b = e.target.closest('[data-ncproxy]'); if (b) { nc.proxy = b.dataset.ncproxy; ncRender(); } });
+$('ncTest').addEventListener('click', () => ncRun(true));
+$('ncSave').addEventListener('click', () => ncRun(false));
+document.addEventListener('click', e => { if (e.target.closest('#setNav button[data-pane="net"]')) ncLoad(); }, true);
+ncLoad();

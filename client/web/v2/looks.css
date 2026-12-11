@@ -1175,3 +1175,10 @@ body:has(.door-view:not([hidden])) .toast { z-index: 80; }   /* 门口画面上�
 .d-two .d-focus { flex: 1 1 0; min-width: 0; }
 .dash-pane[data-dp="plan"] .dp-left .d-two { grid-column: 1 / -1; }
 .dash-pane[data-dp="plan"] .dp-left .d-two .d-focus { grid-column: auto; }
+
+/* 设置 → 网络 → DNS 和代理 */
+.nc-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+.nc-k { flex: none; width: 52px; font-size: 18px; color: var(--ink2); }
+.nc-row input { flex: 1 1 160px; min-width: 0; height: 52px; padding: 0 16px; border-radius: 14px; font-size: 19px; color: var(--ink); background: var(--ctl, #ffffff12); border: 1px solid var(--line, #ffffff22); }
+.nc-row #ncPort { flex: 0 0 110px; }
+.nc-btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; }

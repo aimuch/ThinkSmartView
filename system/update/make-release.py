@@ -106,7 +106,7 @@ def sha256(path):
     return h.hexdigest()
 
 
-SYSTEM_DIRS = ['kiosk', 'screen', 'xiaozhi', 'bluetooth', 'zram', 'usbnet', 'usb', 'airplay', 'maint', 'update', 'VERSION',
+SYSTEM_DIRS = ['kiosk', 'screen', 'xiaozhi', 'bluetooth', 'zram', 'usbnet', 'usb', 'airplay', 'maint', 'net', 'update', 'VERSION',
                'image/system-files.txt', 'image/system-post.sh', 'image/thinksmart-ssh-hostkeys.service']
 
 

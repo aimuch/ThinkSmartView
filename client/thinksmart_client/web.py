@@ -10,7 +10,7 @@ import aiohttp
 from aiohttp import web
 
 from . import bg
-from . import __version__, camera, kiosk_watch, looks, photos, toolbox, update
+from . import __version__, camera, kiosk_watch, looks, netcfg, photos, toolbox, update
 from .app import ALBUM, PHOTOS, ROOT, Client, local_ip
 from .device import proximity_status
 
@@ -135,6 +135,20 @@ def make_app(client: Client):
         except ValueError as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         return web.json_response({'ok': True, 'screen_off': value})
+
+    async def net_cfg(request):
+        """设置 → 网络 → DNS 和代理：GET 现在的；POST {action: set-dns|test-dns|set-proxy|test-proxy, ...}。"""
+        if request.method == 'GET':
+            return web.json_response(await netcfg.call('status', {}))
+        try:
+            body = await request.json()
+            assert isinstance(body, dict)
+        except Exception:
+            return web.json_response({'ok': False, 'error': '要 JSON'}, status=400)
+        action = str(body.pop('action', ''))
+        if action not in ('set-dns', 'test-dns', 'set-proxy', 'test-proxy'):
+            return web.json_response({'ok': False, 'error': '未知网络操作'}, status=400)
+        return web.json_response(await netcfg.call(action, body))
 
     async def screen_black(request):
         """时钟屏保「纯黑」：待机页换上纯黑时叫一声，背光关到 0（碰一下照常亮）。"""
@@ -525,6 +539,8 @@ def make_app(client: Client):
     app.router.add_post('/api/brightness', brightness)
     app.router.add_post('/api/screen-off', screen_off)
     app.router.add_post('/api/screen-black', screen_black)
+    app.router.add_get('/api/net-cfg', net_cfg)
+    app.router.add_post('/api/net-cfg', net_cfg)
     app.router.add_get('/api/screen-light', screen_light)
     app.router.add_post('/api/hub-node', hub_node_switch)
     app.router.add_post('/api/work', work_settings)

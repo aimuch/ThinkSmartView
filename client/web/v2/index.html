@@ -371,6 +371,17 @@
       </div>
       <button class="upd-btn" id="wifiBtn">切换</button>
     </div>
+    <!-- DNS 和代理（来自 fubin0478/thinksmart-view：系统层的网络助手先试再改，改坏了自己退回） -->
+    <div class="alarms-card nc-card" id="ncCard">
+      <div class="bright-head"><b>DNS 和代理</b><span class="bright-num" id="ncSub">正在读取…</span></div>
+      <div class="nc-row"><span class="nc-k">DNS</span><div class="sb-seg" id="ncDns"></div></div>
+      <div class="nc-row" id="ncDnsIn" hidden><input id="ncDnsText" type="text" inputmode="decimal" placeholder="比如 223.5.5.5, 119.29.29.29" enterkeyhint="done" autocomplete="off" spellcheck="false"></div>
+      <div class="nc-row"><span class="nc-k">代理</span><div class="sb-seg" id="ncProxy"></div></div>
+      <div class="nc-row" id="ncProxyIn" hidden><input id="ncHost" type="text" placeholder="地址，比如 10.10.10.2" enterkeyhint="next" autocomplete="off" spellcheck="false"><input id="ncPort" type="text" inputmode="numeric" placeholder="端口" enterkeyhint="done" autocomplete="off"></div>
+      <div class="nc-row" id="ncPacIn" hidden><input id="ncPac" type="text" placeholder="PAC 地址，http://…/proxy.pac" enterkeyhint="done" autocomplete="off" spellcheck="false"></div>
+      <p class="opt-note" id="ncNote">改之前先试一下能不能用；保存后连不上会自己退回原来的</p>
+      <div class="nc-btns"><button class="upd-btn" id="ncTest">试一下</button><button class="upd-btn pri" id="ncSave">保存</button></div>
+    </div>
     <div class="alarms-card bt-card" id="btCard">
       <div class="bright-head"><b>蓝牙音箱</b><span class="bright-num" id="btName"></span>
         <button class="switch" id="btSwitch" role="switch" aria-checked="false" aria-label="蓝牙音箱"><i></i></button></div>
