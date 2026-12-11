@@ -55,3 +55,9 @@ def test_stylesheets_have_balanced_braces():
             depth += line.count('{') - line.count('}')
             assert depth >= 0, f'{css.name}:{n} 多了一个 }}'
         assert depth == 0, f'{css.name}: 少了 {depth} 个 }}'
+
+
+def test_hidden_layers_stay_hidden():
+    """待机页的钟面层（saver.css）写了 display:flex，没有 [hidden] 那条时，不用钟面也是一块黑底盖住时钟和照片（2026-12-11 书房）。"""
+    css = (V2 / 'saver.css').read_text()
+    assert '#sbFace[hidden]{display:none!important}' in css

@@ -1,6 +1,7 @@
 /* 时钟屏保的钟面（saver.js）：大时钟、翻页时钟。尺寸按 1280×800 的屏定（横屏、竖屏各一套）。
    样式来自 fubin0478/thinksmart-view（GPL-3.0，monitor/web/home_overlay.js），选择器改成待机页里的 #sbFace。 */
 #sbFace *{box-sizing:border-box}
+#sbFace[hidden]{display:none!important}   /* 下面的 display:flex 会盖掉 hidden：不用钟面时这层黑底不能留着 */
 #sbFace{position:absolute;inset:0;z-index:3;background:#000;color:var(--sv-ink);display:flex;align-items:center;justify-content:center;contain:strict;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:none;font-family:"Noto Sans CJK SC","PingFang SC",sans-serif;--sv-ink:#f4f5f7;--sv-t1:#d3d8e1;--sv-t2:#8d95a3;--sv-acc:#f7b469;--sv-w:862px;--sv-dw:177px;--sv-dh:297px;--sv-dg:22px;--sv-cw:566px;--sv-ch:500px;--sv-cr:38px}
 #sbFace[data-style="flip"]{--sv-w:1160px;--sv-dw:224px;--sv-dh:376px;--sv-dg:22px}
 #sbFace[data-style="black"] .ts-sv-stage{display:none!important}
