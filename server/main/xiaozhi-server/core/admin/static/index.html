@@ -3456,10 +3456,10 @@ async function renderMedia(root) {
   const ms = (v) => (v == null ? "" : v < 1000 ? `${v} 毫秒` : `${(v / 1000).toFixed(1)} 秒`);
   const dur = (s) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
   const TYPE_NAME = { folder: "文件夹", playlist: "歌单", album: "专辑", artist: "歌手", item: "单个" };
-  const SRC = { n: ["navidrome", "Navidrome", "音频"], j: ["jellyfin", "Jellyfin", "视频和音频"], e: ["emby", "Emby", "视频和音频"], f: ["fnvideos", "飞牛影视", "视频"], s: ["smb", "SMB 共享", "音频"], l: ["local", "网关本机文件夹", "音频和视频"] };
+  const SRC = { n: ["navidrome", "Navidrome", "音频"], j: ["jellyfin", "Jellyfin", "视频和音频"], e: ["emby", "Emby", "视频和音频"], f: ["fnvideos", "飞牛影视", "视频"], s: ["smb", "SMB 共享", "音频"], q: ["qq", "QQ 音乐", "音频"], l: ["local", "网关本机文件夹", "音频和视频"] };
   const nav = { src: null, tab: "folders", q: "", stack: [], data: null, loading: false, playing: "", video: null };
   const tested = {}, open = {};
-  const ready = () => ["n", "j", "e", "f", "s", "l"].filter((k) => k === "l" ? d.local.on : k === "s" ? !!(d.smb && d.smb.url && d.smb.on) : d[SRC[k][0]].url && d[SRC[k][0]].has_password);
+  const ready = () => ["n", "j", "e", "f", "s", "q", "l"].filter((k) => k === "l" ? d.local.on : k === "q" ? !!(d.qq && d.qq.on) : k === "s" ? !!(d.smb && d.smb.url && d.smb.on) : d[SRC[k][0]].url && d[SRC[k][0]].has_password);
   if (!nav.src) nav.src = ready()[0] || "l";
   const kidName = (s) => (s.kid ? "儿童" : "大人");
   const inSec = (id) => d.sections.filter((s) => s.refs.some((r) => r.id === id));
@@ -3501,6 +3501,17 @@ async function renderMedia(root) {
         <span class="md-btns"><button class="btn" data-test-src="smb">测试</button><button class="btn primary" data-save-smb="1">保存</button></span></div>
       <p class="muted small" style="margin:6px 0 0">第一次会在后台把歌扫一遍（几千首要一两分钟），名单存在网关上，以后换歌不用等。子文件夹当专辑；文件夹里的 cover.jpg、歌曲里带的封面都认；歌词认同名 .lrc 和 FLAC/MP3 里带的。密码存在网关的 data/media.json（只有网关能读）。</p>` : ""}</div>`;
   }
+  // QQ 音乐（来自 fubin0478/thinksmart-view）：手机 QQ 扫码登录，绿钻能听会员歌和无损；非官方接口，账号有被限制的风险
+  function qqCard() {
+    const x = d.qq || {}, st = nav.qqStatus;
+    return `<div class="md-src"><div class="sv-head">${rowIco("music", x.on ? "ok" : "none")}<b>QQ 音乐</b><span class="muted small">说歌名就能放；不是官方接口，账号有被限制的风险</span>
+        <span class="sv-acts"><button class="btn sm" id="qq-login">${st && st.nickname ? "换个账号" : "扫码登录"}</button>${st && st.nickname ? '<button class="btn sm" id="qq-logout">退出</button>' : ""}
+        <label class="switch" style="margin:0"><input type="checkbox" data-src-on="qq" ${x.on ? "checked" : ""}></label></span></div>
+      <div class="md-line">${st ? (st.nickname ? `已登录：${esc(st.nickname)}` : "没登录：只能放免费的歌") : "读取中…"}</div>
+      <div id="qq-qr"></div></div>`;
+  }
+  async function qqStatus() { try { nav.qqStatus = await api("media/qq", { action: "status" }); } catch (e) { nav.qqStatus = { nickname: "" }; } draw(); }
+  if (!nav.qqStatusAsked) { nav.qqStatusAsked = true; setTimeout(qqStatus, 0); }
   function sectionCard(s) {
     const prog = (s.progress || []).slice(0, 3).map((p) => `${esc(p.who)}：第 ${p.index + 1 + (p.done ? 1 : 0)} 个${p.done ? "" : p.at ? ` · ${dur(Math.round(p.at))}` : ""}`).join("　");
     return `<div class="md-sec"><div class="md-sec-h"><b data-rename="${s.id}" title="点一下改名（说这个名字就能放）">${esc(s.name)}</b>
@@ -3556,7 +3567,7 @@ async function renderMedia(root) {
     const r = ready();
     root.innerHTML = `
     <div class="page-head"><div><h1>媒体</h1><p class="sub">设备上说「放儿歌」「放英语第三课」「看红烧肉的视频」「下一首」时放这里的。只接自己家里的：NAS 上的 Navidrome、飞牛影视、Jellyfin、Emby，或者网关本机的文件夹；用哪几个就填哪几个。</p></div></div>
-    <div class="md-srcs" data-tab="src" data-noico>${srcCard("navidrome")}${srcCard("fnvideos")}${srcCard("jellyfin")}${srcCard("emby")}${smbCard()}
+    <div class="md-srcs" data-tab="src" data-noico>${srcCard("navidrome")}${srcCard("fnvideos")}${srcCard("jellyfin")}${srcCard("emby")}${smbCard()}${qqCard()}
       <div class="md-src"><div class="sv-head">${rowIco("folder", d.local.on && d.local.count ? "ok" : "none")}<b>网关本机文件夹</b><span class="muted small">没有 NAS 时用</span>
         <span class="sv-acts"><label class="switch" style="margin:0" title="${d.local.on ? "不用它" : "用它"}"><input type="checkbox" data-src-on="local" ${d.local.on ? "checked" : ""}></label></span></div>
         <div class="md-line">${d.local.count} 个 · 网关那台机器${d.local.host ? `（${esc(d.local.host)}）` : ""}上的 <span class="mono">${esc(d.local.dir)}</span></div><p class="muted small" style="margin:6px 0 0">在下面「浏览」切到「本机」上传，音频视频都行。</p></div></div>
@@ -3604,6 +3615,23 @@ async function renderMedia(root) {
         if (ready().includes(k)) { nav.src = k; nav.tab = "folders"; nav.stack = []; load(); }
       }
     })));
+    if ($("qq-login")) $("qq-login").onclick = (e) => busy(e.target, async () => {
+      let r;
+      try { r = await api("media/qq", { action: "qr" }); } catch (err) { toast(err.message, true); return; }
+      if (!r.ok) { toast(r.error || "二维码没生成", true); return; }
+      $("qq-qr").innerHTML = `<div style="display:flex;gap:14px;align-items:center;margin-top:10px"><img src="${r.qr_img}" width="150" height="150" alt="二维码"><span class="muted" id="qq-msg">用手机 QQ 扫一扫，在手机上点「同意」</span></div>`;
+      const t0 = Date.now();
+      const poll = async () => {
+        if (!$("qq-msg") || Date.now() - t0 > 180000) return;
+        let c;
+        try { c = await api("media/qq", { action: "check", qrsig: r.qrsig }); } catch (err) { c = { ok: false, error: err.message }; }
+        if (c.ok && c.code === 0) { toast("QQ 音乐登录好了"); d = await api("media"); nav.qqStatusAsked = false; draw(); return; }
+        if ($("qq-msg")) $("qq-msg").textContent = c.message || c.error || "等你扫码…";
+        setTimeout(poll, 2000);
+      };
+      setTimeout(poll, 2000);
+    });
+    if ($("qq-logout")) $("qq-logout").onclick = (e) => busy(e.target, async () => { await api("media/qq", { action: "logout" }); nav.qqStatusAsked = false; draw(); });
     root.querySelectorAll("[data-save-smb]").forEach((b) => (b.onclick = () => busy(b, async () => {
       const f = form("smb");
       delete tested.smb;

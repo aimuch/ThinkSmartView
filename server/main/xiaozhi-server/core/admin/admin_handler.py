@@ -307,6 +307,7 @@ class AdminHandler:
                 web.get("/kiosk/media/stream/{id}", self.handle_media_stream),
                 web.get("/kiosk/media/cover/{id}", self.handle_media_cover),
                 web.get("/kiosk/media/lyrics/{id}", self.handle_media_lyrics),
+                web.post("/admin/api/media/qq", self.handle_media_qq),
                 # AI 讲题（tutor/，来自 fubin0478/thinksmart-view）：设备经隧道打开；手机经局域网 /tutor/ 传作业
                 web.post("/kiosk/vision", self.handle_kiosk_vision),
                 web.route("*", r"/kiosk/proxy/tutor/{tail:.*}", self.handle_kiosk_tutor),
@@ -3011,6 +3012,27 @@ class AdminHandler:
             raise web.HTTPNotFound()
         host = request.headers.get("Host", "")
         return await self._tutor_forward(request, path, {"X-TS-Internal": "1", "X-Tutor-Entry-Base": f"http://{host}" if host else ""})
+
+    async def handle_media_qq(self, request: web.Request):
+        """QQ 音乐登录（来自 fubin0478/thinksmart-view）：{action: qr|check|logout, qrsig}。"""
+        self._require_login(request)
+        body = await self._read_json(request)
+        qm = media.qq_module()
+        act = body.get("action")
+        if act == "qr":
+            return self._json(await self._blocking(qm.qq_qr_create, "qq"))
+        if act == "check":
+            r = await self._blocking(qm.qq_qr_check, str(body.get("qrsig") or ""), "qq")
+            if r.get("ok") and r.get("code") == 0:
+                await self._blocking(media.apply, {"op": "toggle", "source": "qq", "on": True})
+            return self._json(r)
+        if act == "logout":
+            return self._json(await self._blocking(qm.qq_logout))
+        if act == "status":
+            cfg = await self._blocking(qm.load_config)
+            return self._json({"ok": True, "nickname": cfg.get("nickname") or "", "uin": str(cfg.get("uin") or ""),
+                               "health": await self._blocking(qm.login_health)})
+        return self._error("不认识的操作", 400)
 
     async def handle_media_lyrics(self, request: web.Request):
         """歌词 [{time 秒, text}]：Navidrome 的 OpenSubsonic 歌词、本机和 SMB 的同名 .lrc 或歌曲里带的（来自 fubin0478/thinksmart-view）。"""

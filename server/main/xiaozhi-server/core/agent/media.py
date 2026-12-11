@@ -106,6 +106,7 @@ def _empty() -> dict:
             "fnvideos": {"url": "", "user": "", "user_id": "", "token": "", "device": "", "key": False, "on": True},
             "local": {"on": True},
             "smb": {"url": "", "user": "", "password": "", "name": "SMB 共享", "on": True},
+            "qq": {"on": False},
             "sections": [dict({k: v for k, v in p.items() if k != "words"}, refs=[]) for p in PRESETS]}
 
 
@@ -149,6 +150,8 @@ def load() -> dict:
             d["smb"][k] = sm[k]
     if isinstance(sm.get("on"), bool):
         d["smb"]["on"] = sm["on"]
+    if isinstance((raw.get("qq") or {}).get("on"), bool):
+        d["qq"]["on"] = raw["qq"]["on"]
     lo = raw.get("local") if isinstance(raw.get("local"), dict) else {}
     if isinstance(lo.get("on"), bool):
         d["local"]["on"] = lo["on"]
@@ -174,7 +177,7 @@ def _ref(x):
     if not isinstance(x, dict) or x.get("type") not in REF_TYPES:
         return None
     rid = str(x.get("id") or "")
-    if not re.fullmatch(r"[njefl]\.[\w\-=./]{0,400}", rid):
+    if not re.fullmatch(r"[njeflsq]\.[\w\-=./~]{0,400}", rid):
         return None
     out = {"type": x["type"], "id": rid, "name": str(x.get("name") or "")[:60]}
     if x.get("media") in ("audio", "video"):
@@ -255,7 +258,7 @@ def apply(op: dict) -> dict:
             _index.pop(SERVERS[which].key, None)
         elif kind == "toggle":
             which = op.get("source")
-            if which not in ("navidrome", "local", "smb", *SERVERS):
+            if which not in ("navidrome", "local", "smb", "qq", *SERVERS):
                 raise MediaError("没有这个来源")
             d[which]["on"] = bool(op.get("on"))
         elif kind in ("tag", "ref"):                         # 把一项加进 / 移出分区（tag 是 58 块的说法）
@@ -1179,6 +1182,85 @@ class Smb(Source):
         return await asyncio.to_thread(self.m.get_lyrics, self.sub, rid)
 
 
+def qq_module():
+    """上游的 QQ 音乐接口（core/agent/nasmusic/thinksmart_qqmusic.py，来自 fubin0478/thinksmart-view）：登录信息存在 data/qqmusic/。"""
+    os.environ.setdefault("QQMUSIC_CFG_DIR", os.path.join(get_project_dir(), "data", "qqmusic"))
+    from core.agent import nasmusic  # noqa: F401
+    import thinksmart_qqmusic as qm
+    return qm
+
+
+class QQ(Source):
+    """QQ 音乐（非官方接口，账号有被限制的风险；网关后台扫码登录，绿钻能听会员歌和无损）。歌的 id 是 mid~media_mid。"""
+    key, name = "q", "QQ 音乐"
+
+    def __init__(self):
+        self.m = qq_module()
+
+    def _t(self, x: dict) -> dict:
+        return _track("q", f"{x['mid']}~{x.get('media_mid') or x['mid']}", x.get("title"), x.get("artist"), x.get("album"),
+                      x.get("duration") or 0, x.get("albummid") or "")
+
+    async def ping(self):
+        cfg = await asyncio.to_thread(self.m.load_config)
+        nick = cfg.get("nickname") or cfg.get("uin") or ""
+        return {"ok": True, "version": "", "server": "QQ 音乐", "libraries": [f"已登录：{nick}" if nick else "没登录（只能听免费的）"]}
+
+    async def search(self, q, n=20):
+        r = await asyncio.to_thread(self.m.qq_search, q, n)
+        return {"songs": [self._t(x) for x in r], "albums": [], "artists": []}
+
+    async def index(self):
+        return []                    # 曲库太大：按名字找走 search
+
+    async def albums(self, offset=0, size=60):
+        return []
+
+    async def playlists(self):
+        pls = await asyncio.to_thread(self.m.qq_user_playlists)
+        tops = [("26", "热歌榜"), ("62", "飙升榜"), ("27", "新歌榜")]
+        return [{"id": f"q.pl.{p['dissid']}", "type": "playlist", "name": p.get("name") or "", "sub": f"{p.get('count') or 0} 首", "cover": ""}
+                for p in pls] + [{"id": f"q.top.{t}", "type": "playlist", "name": n, "sub": "排行榜", "cover": ""} for t, n in tops]
+
+    async def folders(self):
+        return await self.playlists()
+
+    async def open(self, typ, rid):
+        if typ == "item":
+            return {"name": "", "items": [], "songs": []}
+        kind, _, pid = rid.partition(".")
+        if kind == "top":
+            r = await asyncio.to_thread(self.m.qq_toplist, int(pid or 26), 60)
+        elif kind == "pl":
+            r = await asyncio.to_thread(self.m.qq_playlist_tracks, pid, 160)
+        else:
+            raise MediaError("打不开这一项")
+        return {"name": "", "items": [], "songs": [self._t(x) for x in r]}
+
+    async def songs(self, typ, rid, limit=300):
+        return (await self.open(typ, rid))["songs"][:limit]
+
+    async def random(self, n=30):
+        r = await asyncio.to_thread(self.m.qq_toplist, 26, 60)
+        return random.sample([self._t(x) for x in r], min(n, len(r)))
+
+    async def stream(self, request, rid):
+        mid, _, mmid = rid.partition("~")
+        v = await asyncio.to_thread(self.m.resolve_qq_vkey, mid, mmid or mid)
+        if not v or not v.get("url"):
+            raise MediaError("这首放不了（可能要绿钻，或者在网关后台扫码登录 QQ 音乐）")
+        return await _relay(request, v["url"], None, headers=v.get("headers"), sid="qqmusic")
+
+    async def cover(self, request, rid, size=300):
+        if not re.fullmatch(r"[0-9A-Za-z]{6,20}", rid or ""):
+            raise MediaError("没有封面")
+        px = 150 if size <= 150 else 300 if size <= 300 else 500
+        return await _relay(request, f"https://y.gtimg.cn/music/photo_new/T002R{px}x{px}M000{rid}.jpg", None, cache=True, sid="qqmusic")
+
+    async def lyrics(self, rid):
+        return await asyncio.to_thread(self.m.qq_lyric, rid.partition("~")[0])
+
+
 def smb(d: dict = None):
     sm = (d or load())["smb"]
     return Smb(sm) if sm.get("url") else None
@@ -1223,6 +1305,8 @@ def sources(d: dict = None) -> list:
     sm = smb(d)
     if sm and d["smb"]["on"]:
         out.append(sm)
+    if d["qq"]["on"]:
+        out.append(QQ())
     if d["local"]["on"]:
         lo = Local()
         if lo.root.is_dir() and any(lo._files(lo.root)[:1]):
@@ -1246,6 +1330,8 @@ def get(key: str, d: dict = None) -> Source:
             return src
     if key == "l":
         return Local()
+    if key == "q":
+        return QQ()
     if key == "s":
         src = smb(d)
         if not src:
@@ -1255,7 +1341,7 @@ def get(key: str, d: dict = None) -> Source:
 
 
 def split_id(sid: str) -> tuple:
-    m = re.fullmatch(r"([njefls])\.([\w\-=./]{0,400})", str(sid or ""))
+    m = re.fullmatch(r"([njeflsq])\.([\w\-=./~]{0,400})", str(sid or ""))
     if not m:
         raise MediaError("没有这一项")
     return m.group(1), m.group(2)
@@ -1533,6 +1619,7 @@ def view() -> dict:
         **{w: {"url": d[w]["url"], "user": d[w]["user"], "has_password": bool(d[w]["token"]), "key": d[w]["key"], "on": d[w]["on"],
                "status": services.status(w)} for w in SERVERS},
         "local": {"on": d["local"]["on"], "count": _local_count(), "dir": str(Local().root), "host": _host_ip()},
+        "qq": {"on": d["qq"]["on"]},
         "smb": {"url": d["smb"]["url"], "user": d["smb"]["user"], "name": d["smb"]["name"], "has_password": bool(d["smb"]["password"]),
                 "on": d["smb"]["on"]},
         "sections": [dict(s, words=words_of(s)[1:], progress=[p for p in prog if p["section"] == s["id"]][:6]) for s in d["sections"]],
