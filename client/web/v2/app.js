@@ -3389,19 +3389,19 @@ async function renderServices() {
   let d;
   try { d = DEMO !== null ? { items: [{ name: '语音客户端', desc: '唤醒、对话', on: true, mem: 9.6e7 }, { name: 'AirPlay', desc: '隔空播放', on: false, mem: 0 }], total: 9.6e7, ram: { total: 2e9, available: 1.2e9 } }
     : await (await fetch('/api/services', { cache: 'no-store' })).json(); } catch (e) { d = null; }
-  if (!d || !d.items) { $('svcSub').textContent = '读不到'; return; }
+  if (!d || !d.items) { $('sysSvcSub').textContent = '读不到'; return; }
   const ram = d.ram || {};
-  $('svcSub').textContent = `合计 ${svcMb(d.total)}${ram.total ? ` · 内存还剩 ${svcMb(ram.available)} / ${svcMb(ram.total)}` : ''}`;
+  $('sysSvcSub').textContent = `合计 ${svcMb(d.total)}${ram.total ? ` · 内存还剩 ${svcMb(ram.available)} / ${svcMb(ram.total)}` : ''}`;
   const max = Math.max(1, ...d.items.map(x => x.mem));
-  $('svcList').innerHTML = d.items.sort((a, b) => b.mem - a.mem).map(x => `<div class="svc-row${x.on ? '' : ' off'}">
+  $('sysSvcList').innerHTML = d.items.sort((a, b) => b.mem - a.mem).map(x => `<div class="svc-row${x.on ? '' : ' off'}">
       <span class="svc-tx"><b>${esc(x.name)}</b><small>${esc(x.desc)}</small></span>
       <span class="svc-bar"><i style="transform:scaleX(${(x.mem / max).toFixed(3)})"></i></span>
       <span class="svc-mem">${x.ctl ? `<button class="switch" role="switch" data-svc="${x.ctl}" aria-checked="${x.on}"><i></i></button>` : x.on ? svcMb(x.mem) : esc(x.note || '没开')}</span></div>`).join('');
 }
-$('svcBtn').addEventListener('click', () => {
-  const open = $('svcList').hidden;
-  $('svcList').hidden = !open;
-  $('svcBtn').textContent = open ? '收起' : '看看';
+$('sysSvcBtn').addEventListener('click', () => {
+  const open = $('sysSvcList').hidden;
+  $('sysSvcList').hidden = !open;
+  $('sysSvcBtn').textContent = open ? '收起' : '看看';
   if (open) renderServices();
 });
 
@@ -3476,7 +3476,7 @@ function showMsgQr() {
 }
 $('msgQrBtn').addEventListener('click', showMsgQr);
 $('qrOpts').addEventListener('click', e => { const b = e.target.closest('[data-mq]'); if (b) { msgOut = b.dataset.mq === '1'; showMsgQr(); } });
-$('svcList').addEventListener('click', async e => {
+$('sysSvcList').addEventListener('click', async e => {
   const b = e.target.closest('[data-svc]');
   if (!b || DEMO !== null) return;
   if (b.dataset.svc === 'airplay') {

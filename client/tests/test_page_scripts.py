@@ -61,3 +61,11 @@ def test_hidden_layers_stay_hidden():
     """待机页的钟面层（saver.css）写了 display:flex，没有 [hidden] 那条时，不用钟面也是一块黑底盖住时钟和照片（2026-12-11 书房）。"""
     css = (V2 / 'saver.css').read_text()
     assert '#sbFace[hidden]{display:none!important}' in css
+
+
+def test_element_ids_are_unique():
+    """同一个 id 写了两次时，后加的卡片会把原来那张的内容抢走（2026-12-11：「后台服务」和「接入的服务」都叫 svcList）。"""
+    html = (V2 / 'index.html').read_text()
+    ids = re.findall(r'\sid="([^"]+)"', html)
+    dup = sorted({i for i in ids if ids.count(i) > 1})
+    assert not dup, dup
