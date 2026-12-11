@@ -606,6 +606,7 @@
   .hb[data-st="off"] { --hb: var(--err); background: var(--err-soft); border-color: color-mix(in srgb, var(--err) 35%, transparent); }
   .hb[data-st="expired"] { --hb: var(--warn); background: var(--warn-soft); }
   .hb[data-st="none"] .hb-txt b { color: var(--text); }
+  .sf-box .hb[data-st="none"] .hb-txt b { color: #cbd5e1; }   /* 侧栏一直是深色底：浅色主题的正文色在这里看不见 */
   /* 设备最近出过错（设计画布第 83 块）：信号图标旁边一个黄点，点心跳去「设备」页看 */
   .hb { position: relative; } .hb.trouble { cursor: pointer; }
   .hb.trouble::after { content: ""; position: absolute; left: 22px; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn);
@@ -3476,8 +3477,8 @@ async function renderMedia(root) {
     const x = d[which], jf = which !== "navidrome", name = { navidrome: "Navidrome", jellyfin: "Jellyfin", emby: "Emby", fnvideos: "飞牛影视" }[which], fn = which === "fnvideos";
     const form = open[which] || !x.url;
     return `<div class="md-src"><div class="sv-head">${rowIco(which === "navidrome" ? "music" : "film", dotOf(which))}<b>${name}</b><span class="muted small">${fn ? "飞牛 NAS 自带的影视" : jf ? "视频和音频" : "音频"}</span>
-        <span class="sv-acts">${x.url ? `<button class="btn sm" data-open-form="${which}">${form ? "收起" : "改"}</button><label class="switch" style="margin:0" title="${x.on ? "不用它" : "用它"}"><input type="checkbox" data-src-on="${which}" ${x.on ? "checked" : ""}></label>` : ""}</span></div>
-      <div class="md-line">${x.url ? `<span class="mono">${esc(x.url.replace(/^https?:\/\//, ""))}</span> · ${esc(x.user || (x.key ? "API Key" : ""))}` : ""}${status(which)}</div>
+        <span class="sv-acts">${x.url ? `<button class="btn sm" data-open-form="${which}">${form ? "收起" : "改"}</button><label class="switch" style="margin:0" title="${x.on ? "不用它" : "用它"}"><input type="checkbox" data-src-on="${which}" ${x.on ? "checked" : ""}></label>` : status(which)}</span></div>
+      ${x.url ? `<div class="md-line"><span class="mono">${esc(x.url.replace(/^https?:\/\//, ""))}</span> · ${esc(x.user || (x.key ? "API Key" : ""))}${status(which)}</div>` : ""}
       ${form ? `<div class="mu-form ${jf ? "jf" : ""}" data-form="${which}"><label>地址<input class="in mono" data-f="url" value="${esc(x.url)}" placeholder="http://NAS:${fn ? "8005" : jf ? "8096" : "4533"}" autocomplete="off"></label>
         <label>用户名<input class="in" data-f="user" value="${esc(x.user)}" autocomplete="off"></label>
         <label>密码<input class="in" data-f="password" type="password" autocomplete="new-password" placeholder="${x.has_password ? "已存（不显示），要改再填" : fn ? "登录飞牛 NAS 的密码" : `${name} 的登录密码`}"></label>
@@ -3492,8 +3493,8 @@ async function renderMedia(root) {
     const st = t ? (t.ok ? `<span class="sv-st ok">能用 · ${esc((t.libraries || []).join("、") || t.server || "")}</span>` : `<span class="sv-st bad">${esc(t.error || "没连上")}</span>`)
       : x.url ? "" : '<span class="sv-st">还没填</span>';
     return `<div class="md-src"><div class="sv-head">${rowIco("music", t ? (t.ok ? "ok" : "bad") : x.url ? "ok" : "none")}<b>SMB 共享文件夹</b><span class="muted small">NAS 上放歌的共享文件夹，不用装别的</span>
-        <span class="sv-acts">${x.url ? `<button class="btn sm" data-open-form="smb">${form ? "收起" : "改"}</button><label class="switch" style="margin:0"><input type="checkbox" data-src-on="smb" ${x.on ? "checked" : ""}></label>` : ""}</span></div>
-      <div class="md-line">${x.url ? `<span class="mono">${esc(x.url)}</span> · ${esc(x.user || "访客")} · 叫「${esc(x.name || "SMB 共享")}」` : ""}${st}</div>
+        <span class="sv-acts">${x.url ? `<button class="btn sm" data-open-form="smb">${form ? "收起" : "改"}</button><label class="switch" style="margin:0"><input type="checkbox" data-src-on="smb" ${x.on ? "checked" : ""}></label>` : st}</span></div>
+      ${x.url ? `<div class="md-line"><span class="mono">${esc(x.url)}</span> · ${esc(x.user || "访客")} · 叫「${esc(x.name || "SMB 共享")}」${st}</div>` : ""}
       ${form ? `<div class="mu-form" data-form="smb"><label>地址<input class="in mono" data-f="url" value="${esc(x.url || "")}" placeholder="smb://10.10.10.88/music" autocomplete="off"></label>
         <label>用户名<input class="in" data-f="user" value="${esc(x.user || "")}" placeholder="访客可以不填" autocomplete="off"></label>
         <label>密码<input class="in" data-f="password" type="password" autocomplete="new-password" placeholder="${x.has_password ? "已存（不显示），要改再填" : "访客可以不填"}"></label>
@@ -3504,10 +3505,10 @@ async function renderMedia(root) {
   // QQ 音乐（来自 fubin0478/thinksmart-view）：手机 QQ 扫码登录，绿钻能听会员歌和无损；非官方接口，账号有被限制的风险
   function qqCard() {
     const x = d.qq || {}, st = nav.qqStatus;
-    return `<div class="md-src"><div class="sv-head">${rowIco("music", x.on ? "ok" : "none")}<b>QQ 音乐</b><span class="muted small">说歌名就能放；不是官方接口，账号有被限制的风险</span>
+    return `<div class="md-src"><div class="sv-head">${rowIco("music", x.on ? "ok" : "none")}<b>QQ 音乐</b><span class="muted small">说歌名就能放</span>
         <span class="sv-acts"><button class="btn sm" id="qq-login">${st && st.nickname ? "换个账号" : "扫码登录"}</button>${st && st.nickname ? '<button class="btn sm" id="qq-logout">退出</button>' : ""}
         <label class="switch" style="margin:0"><input type="checkbox" data-src-on="qq" ${x.on ? "checked" : ""}></label></span></div>
-      <div class="md-line">${st ? (st.nickname ? `已登录：${esc(st.nickname)}` : "没登录：只能放免费的歌") : "读取中…"}</div>
+      <div class="md-line"><span>${st ? (st.nickname ? `已登录：${esc(st.nickname)}` : "没登录：只能放免费的歌") : "读取中…"}</span><span class="sv-st">不是官方接口，账号有被限制的风险</span></div>
       <div id="qq-qr"></div></div>`;
   }
   async function qqStatus() { try { nav.qqStatus = await api("media/qq", { action: "status" }); } catch (e) { nav.qqStatus = { nickname: "" }; } draw(); }
@@ -4941,8 +4942,8 @@ async function renderBackup(root) {
     const devs = dv.devices || [], names = dv.names || {};
     const targets = [...new Set([...Object.keys(names), ...devs.map((x) => x.device)])];
     const label = (id) => names[id] || id;
-    devBox.innerHTML = `<div class="st-h" style="margin-bottom:10px"><b>设备自己的设置</b>
-        <span class="muted small">每台小麦每天交一份：设置、闹钟、本机照片、生词本、课程表、吃药提醒、倒数日、米家登录；每台留 7 份。换了新设备或重刷以后，选一份「恢复到」那台，它十分钟内取走、重启后就是原来的样子</span></div>
+    devBox.innerHTML = `<div class="st-h" style="margin-bottom:4px"><b>设备自己的设置</b><span class="muted small">每台每天交一份，留 7 份</span></div>
+      <p class="muted small" style="margin:0 0 10px">设置、闹钟、本机照片、生词本、课程表、吃药提醒、倒数日、米家登录。换了新设备或重刷以后，选一份「恢复到」那台，它十分钟内取走，重启后就是原来的样子。</p>
       ${devs.length ? devs.map((x) => `<div class="bk-dev" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)">
         <b style="min-width:120px">${esc(label(x.device))}</b>
         <span class="muted small">${x.backups.length ? `最新 ${bkWhen(x.backups[0].at)} · ${fmtSize(x.backups[0].size)} · 共 ${x.backups.length} 份` : "还没有"}</span>
