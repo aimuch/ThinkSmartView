@@ -5,6 +5,7 @@
 就照常交给大模型。回复照常念出来、记进对话，所以接着说「改成八点」大模型也知道是哪个闹钟。
 """
 import asyncio
+import re
 import json
 from typing import TYPE_CHECKING
 
@@ -110,6 +111,10 @@ async def _run(conn, heard, plan, device):
                 if not lu.get("text"):
                     return await _to_llm(conn, heard, "农历算不出来")
                 reply = f"今天是农历{lu['text']}" + (f"，{lu['term']}" if lu.get("term") else "") + (f"，{lu['festival']}" if lu.get("festival") else "")
+            elif plan.note == "weather":
+                reply = await _weather(device, plan.args.get("day", 0), plan.args.get("ask", ""))
+                if not reply:
+                    return await _to_llm(conn, heard, "天气查不到")
         elif plan.kind == "say":
             reply = plan.reply or "好的"
         else:
@@ -132,6 +137,38 @@ async def _run(conn, heard, plan, device):
         return await _to_llm(conn, heard, "执行出错")
     commands.record(device, heard, "fast", plan.rule)
     await _speak(conn, heard, str(reply or "好的"))
+
+
+async def _weather(device: str, day: int, ask: str) -> str:
+    """住宅地址的天气说成一句话：今天（现在几度、天气、最高最低、下雨的可能）、明天、后天。查不到返回空，交给大模型。"""
+    from core.utils import device_homes, open_meteo
+
+    home = device_homes.get(device or "")
+    name = ""
+    if not home:
+        from core.admin import config_store   # 网关里早已载入；这里才用，免得没设住宅地址时也去载
+        merged = await asyncio.to_thread(config_store.load_merged)
+        name = str(((merged.get("plugins") or {}).get("get_weather") or {}).get("home_location") or "").strip()
+        if not name:
+            return ""
+    try:
+        w = open_meteo.brief(*await open_meteo.fetch(home, None if home else name))
+    except open_meteo.WeatherError:
+        return ""
+    n = lambda v: "?" if v is None else str(round(v))
+    d = w.get("today") if day == 0 else w.get("tomorrow") if day == 1 else None
+    if day == 2 or not d:
+        return ""
+    when = "今天" if day == 0 else "明天"
+    rain = d.get("rain")
+    rain_s = f"，下雨的可能{n(rain)}%" if rain is not None else ""
+    if day == 0:
+        s = f"{w.get('place') or ''}现在{n(w.get('temp'))}度，{w.get('text') or ''}；今天{n(d.get('min'))}到{n(d.get('max'))}度{rain_s}"
+    else:
+        s = f"{w.get('place') or ''}{when}{d.get('text') or ''}，{n(d.get('min'))}到{n(d.get('max'))}度{rain_s}"
+    if re.search(r"下雨|下雪", ask) and rain is not None:
+        s += "，" + ("记得带伞" if rain >= 50 else "应该不用带伞")
+    return s + "。"
 
 
 # ---- 要先读再做的几种

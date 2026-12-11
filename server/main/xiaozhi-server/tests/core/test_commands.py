@@ -69,7 +69,7 @@ def test_cancel_query_volume_screen_media():
     assert plan("屏幕亮一点").args == {"change": 20} and plan("亮度调到30").args == {"brightness": 30}
     assert plan("开启睡眠模式").args == {"enabled": True}
     assert plan("别放了").args == {"action": "stop"} and plan("打开学习陪伴").args == {"action": "on"}
-    for t in ("今天天气怎么样", "给我讲个笑话", "把声音调大一点然后放首歌", "大一点的字"):
+    for t in ("后天天气怎么样", "给我讲个笑话", "把声音调大一点然后放首歌", "大一点的字"):
         assert plan(t) is None, t
 
 
@@ -119,7 +119,7 @@ def test_exec_hands_on_or_passes_through(monkeypatch):
 
     async def go():
         assert await command_exec.handle(conn, "倒计时五分钟") is None
-        assert await command_exec.handle(conn, "今天天气怎么样") == "今天天气怎么样"
+        assert await command_exec.handle(conn, "给我讲个笑话") == "给我讲个笑话"
         wrapped = json.dumps({"speaker": "妈妈", "content": "大点声"}, ensure_ascii=False)
         assert await command_exec.handle(conn, wrapped) is None
         await asyncio.sleep(0)
@@ -129,3 +129,26 @@ def test_exec_hands_on_or_passes_through(monkeypatch):
     cfg["devices"] = {"d1": False}
     cm.save(cfg)
     assert asyncio.run(command_exec.handle(conn, "倒计时五分钟")) == "倒计时五分钟"   # 这台设备关了：全走大模型
+
+
+def test_weather_and_device_status_answer_without_the_model(monkeypatch):
+    """常用问题秒答（来自 fubin0478/thinksmart-view）：天气按住宅地址查 Open-Meteo 直接说，设备温度调设备工具。"""
+    p = plan("明天会下雨吗")
+    assert (p.rule, p.kind, p.note, p.args["day"]) == ("weather", "answer", "weather", 1)
+    assert plan("外面冷不冷").args["day"] == 0
+    assert plan("后天天气怎么样") is None or plan("后天天气怎么样").kind == "llm"   # 后天的交给大模型（它有天气工具）
+    assert plan("设备温度多少").tool == "self.device.performance"
+    from core.utils import device_homes, open_meteo
+    monkeypatch.setattr(device_homes, "get", lambda d: {"name": "青浦", "latitude": 31.1, "longitude": 121.1})
+
+    async def fake_fetch(place, location=None, sources=None):
+        return place, {"current": {"temperature_2m": 6.4, "weather_code": 3},
+                       "daily": {"weather_code": [3, 61], "temperature_2m_min": [2, 4], "temperature_2m_max": [9, 8],
+                                 "precipitation_probability_max": [10, 80]}}, None
+    monkeypatch.setattr(open_meteo, "fetch", fake_fetch)
+    loop = asyncio.new_event_loop()
+    try:
+        assert loop.run_until_complete(command_exec._weather("d1", 0, "今天天气怎么样")) == "青浦现在6度，阴；今天2到9度，下雨的可能10%。"
+        assert loop.run_until_complete(command_exec._weather("d1", 1, "明天会下雨吗")).endswith("下雨的可能80%，记得带伞。")
+    finally:
+        loop.close()

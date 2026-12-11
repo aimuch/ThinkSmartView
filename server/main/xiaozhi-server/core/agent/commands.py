@@ -211,6 +211,7 @@ CATEGORIES = [
     ("screen", "亮度、睡眠", "屏幕亮一点 · 调暗 · 亮度调到{数字} · 开启睡眠模式 · 关闭睡眠模式", "好的"),
     ("media", "播放、学习陪伴", "停止播放 · 别放了 · 打开学习陪伴 · 关掉学习陪伴", "好的"),
     ("music", "放歌、放视频", "放儿歌 · 放英语第3课 · 接着放英语 · 看红烧肉的视频 · 放{歌名} · 下一首 · 下一集 · 暂停 · 继续 · 单曲循环", "（按结果说）"),
+    ("weather", "天气、设备状态", "今天天气怎么样 · 明天会下雨吗 · 外面冷不冷 · 设备温度多少", "（按查到的说）"),
     ("tools", "工具箱", "打开工具箱 · 世界时钟 · 计算器 · 英语词典 · 课程表 · 汇率换算 · 吃药提醒 · 倒数日", "好的"),
 ]
 CATEGORY_IDS = [c[0] for c in CATEGORIES]
@@ -241,6 +242,14 @@ TIMER_WORDS = r"(?:倒计时|计时器?|定时器?)"
 
 def _builtin(t: str, now: datetime.datetime, raw: str = ""):
     """内置口令：认出来返回 Plan；认不出 None。t 是 clean 过的整句，raw 是没换数字的（歌名用）。"""
+    # ---- 天气（住宅地址，网关查 Open-Meteo，不经大模型；来自 fubin0478/thinksmart-view 的「常用问题秒答」）
+    m = re.fullmatch(r"(今天|明天|现在|外面)?(?:的)?(?:天气(?:怎么样|如何|好不好|咋样)?|(?:会|要)?(?:下雨|下雪)(?:吗|么)?|冷不冷|热不热|多少度|气温多少|几度)(?:啊|呀|呢)?", t)
+    if m and t not in ("天气",):
+        day = {"明天": 1, "后天": 2}.get(m.group(1) or "", 0)
+        return Plan("weather", "answer", "", note="weather", args={"day": day, "ask": t})
+    # ---- 设备自己的状态（设备工具，读本机的 CPU、温度、内存）
+    if re.fullmatch(r"(?:设备|机器|你)?(?:的)?(?:温度|CPU|内存|性能)(?:多少|怎么样|高不高|够不够)?|(?:设备|机器)状态(?:怎么样)?", t):
+        return Plan("weather", "tool", "", tool="self.device.performance", args={})
     # ---- 工具箱：打开世界时钟、计算器、英语词典、课程表、汇率换算
     for tab, words in TOOL_WORDS:
         if re.fullmatch(rf"(?:帮我)?(?:打开|看看|看一下|开一下|去)?(?:一下)?(?:{words})(?:页面?)?", t):
