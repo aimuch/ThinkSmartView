@@ -419,6 +419,7 @@ class Client:
         self.airplay = airplay.AirPlay(self.audio.airplay, self.events.publish, cfg.get('airplay'))   # 设计画布第 49 块
         # 机柜和智能中枢自己的网页放在「家居」里：设备本机的小代理（appproxy.py，设计画布第 62 块）
         self.appproxy = appproxy.AppProxy(cfg['hub_http'], cfg['device_id'])
+        self.appproxy.client = self      # 讲题页的「语音读题」用这台的麦克风（appproxy 截下 /api/tutor/voice_record）
         self.intercom = intercom.Intercom(   # 视频对讲（设计画布第 51 块）
             cfg['hub_http'], cfg['device_id'], self.audio.call, self.events.publish,
             lambda: camera.ROTATE.get(rotation.current(), camera.ROTATE['normal']), cfg.get('intercom'),
@@ -552,6 +553,34 @@ class Client:
             raise ValueError('连不上小麦网关，没法识别，稍后再试') from e
         log.info('%s heard as %r', what, text)
         return text
+
+    async def tutor_record_start(self):
+        """AI 讲题的「语音读题」用这台的麦克风（讲题服务在网关上，原来录的是网关那台机器的麦克风）：最多 27 秒。"""
+        if self.wake_rec is not None:
+            self.wake_rec = None
+        await self.wake_record_start(seconds=27)
+
+    async def tutor_record_stop(self):
+        """录到的交给网关识别（一次最多 10 秒：长的分段识别再接起来）。"""
+        audio = self._record_audio()
+        if audio is None:
+            return ''
+        checker = wake_verify.HubChecker(self.cfg['hub_http'])
+        step, parts = int(9.5 * 16000), []
+        for i in range(0, len(audio), step):
+            seg = audio[i:i + step]
+            if len(seg) < 0.3 * 16000:
+                continue
+            try:
+                parts.append(await asyncio.get_running_loop().run_in_executor(None, checker.text, wake_verify.prepare(seg)))
+            except Exception as e:
+                raise ValueError('连不上小麦网关，没法识别，稍后再试') from e
+        return ''.join(p.strip() for p in parts if p)
+
+    def tutor_record_cancel(self):
+        if self.wake_rec is not None:
+            self.wake_rec = None
+            self.events.publish('wake_words', self.wake_view())
 
     async def wake_record_stop(self):
         """Stop recording; recognise it with the hub's recogniser -> wake_words.analyse result."""

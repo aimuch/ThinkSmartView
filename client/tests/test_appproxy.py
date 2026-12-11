@@ -121,3 +121,35 @@ def test_set_work_idle_minutes(monkeypatch):
     v = run({'usage_order': ['claude', 'codex'], 'usage_hidden': ['copilot']})
     assert v['usage_order'] == ['claude', 'codex'] and v['usage_hidden'] == ['copilot']
     assert published[-1][0] == 'work'
+
+
+@pytest.mark.asyncio
+async def test_tutor_voice_record_uses_this_devices_mic():
+    """讲题服务在网关上：「语音读题」被本机小代理截下，用这台的麦克风录、交网关识别（client.tutor_record_*）。"""
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from thinksmart_client import appproxy
+
+    calls = []
+
+    class FakeClient:
+        async def tutor_record_start(self):
+            calls.append('start')
+
+        async def tutor_record_stop(self):
+            calls.append('stop')
+            return '一个数的三倍是十二'
+
+        def tutor_record_cancel(self):
+            calls.append('cancel')
+
+    p = appproxy.AppProxy('http://127.0.0.1:1', 'd1')
+    p.client = FakeClient()
+    app = web.Application()
+    app.router.add_route('*', '/{tail:.*}', p.handler('tutor'))
+    async with TestClient(TestServer(app)) as c:
+        assert (await (await c.post('/api/tutor/voice_record', json={'action': 'start'})).json())['recording']
+        r = await (await c.post('/api/tutor/voice_record', json={'action': 'stop'})).json()
+        assert r == {'ok': True, 'text': '一个数的三倍是十二'}
+        await c.post('/api/tutor/voice_record', json={'action': 'cancel'})
+    assert calls == ['start', 'stop', 'cancel']

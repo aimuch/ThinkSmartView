@@ -83,6 +83,24 @@ class AppProxy:
 
     def handler(self, app):
         async def handle(request):
+            if app == 'tutor' and request.path == '/api/tutor/voice_record' and getattr(self, 'client', None) is not None:
+                # 讲题服务在网关上：「语音读题」在这里用设备自己的麦克风录、交网关识别，回讲题页要的 {ok, text}
+                try:
+                    act = str((await request.json()).get('action') or '')
+                    if act == 'start':
+                        await self.client.tutor_record_start()
+                        return web.json_response({'ok': True, 'recording': True})
+                    if act == 'cancel':
+                        self.client.tutor_record_cancel()
+                        return web.json_response({'ok': True, 'recording': False})
+                    if act == 'stop':
+                        text = await self.client.tutor_record_stop()
+                        if not text:
+                            return web.json_response({'ok': False, 'error': '没听清楚内容，请靠近屏幕再说一次'}, status=400)
+                        return web.json_response({'ok': True, 'text': text})
+                    return web.json_response({'ok': False, 'error': '不支持的录音指令'}, status=400)
+                except (ValueError, TypeError) as e:
+                    return web.json_response({'ok': False, 'error': str(e)}, status=400)
             if app == 'tutor' and request.path == '/api/tutor/orient':
                 # AI 讲题按「重力感应」决定横竖排版（上游的屏幕总是横的）：这里按展示屏的方向答，竖放的设备给竖版（框在页面上转回来）
                 from . import rotation
