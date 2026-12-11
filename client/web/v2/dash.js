@@ -67,7 +67,9 @@ function alarmRows(max) {
 }
 function alarms() {
   const rows = alarmRows(4);
-  return head('⏰', '闹钟和提醒') + (rows || '<div class="dm">没有闹钟。说「明早 7 点叫我」</div>');
+  // 倒数日、今天的药（工具箱；点一下打开那一页）
+  const days = (window.daysInfo ? window.daysInfo() : []).map(x => `<div class="d-tl${x.hot ? ' hot' : ''}" data-days="${x.k}"><b>${x.icon}</b><span>${esc(x.strong)} ${esc(x.text)}</span><i>${x.k === 'cd' ? '倒数日' : '吃药'}</i></div>`).join('');
+  return head('⏰', '闹钟和提醒') + (rows || days ? (rows || '') + days : '<div class="dm">没有闹钟。说「明早 7 点叫我」</div>');
 }
 function brief() {
   const h = new Date().getHours();
@@ -77,6 +79,7 @@ function brief() {
   if (w) said.push(`今天${esc(w.text || '')} ${n0(t.min)}~${n0(t.max)}°${t.rain >= 50 ? '，可能下雨，出门带伞' : ''}。`);
   const next = ui.alarms && ui.alarms.items.find(v => v.kind !== 'timer');
   if (next) said.push(`${dayText(next.at)} ${hhmm(next.at)} ${esc(next.label || (next.kind === 'alarm' ? '有闹钟' : '有提醒'))}；`);
+  for (const x of (window.daysInfo ? window.daysInfo() : [])) said.push(esc(x.say) + '；');
   const todos = todoItems(99).length;
   said.push(todos ? `清单里还有 ${todos} 样。` : '清单都办完了。');
   const tip = !w ? '问我「明天下雨吗」' : t.rain >= 50 ? '下雨概率高，带把伞' : (t.max - t.min >= 8) ? `早晚温差 ${n0(t.max - t.min)}°，加件外套`

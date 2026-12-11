@@ -118,11 +118,14 @@ def register(app, hub_http=None):
     def _forget_state():
         pass
 
+    def internal(_request):
+        pass        # 只听 127.0.0.1：本机的语音工具（mcp.py）直接调
+
 ''')
 for a,b in ((3968,3969),(4038,4051),(4155,4163),(4407,4410),(4461,4462)):
     out.append(L(a,b)); out.append('\n')
 out.append(L(3978,3989))
-out.append('''    countdowns = CountdownStore(COUNTDOWN_PATH)
+out.append('''    countdowns = CountdownStore(STATE / 'countdowns.json')
     cd_conv_memo = {}
     toolbox_reapers = []
 
@@ -134,7 +137,8 @@ out.append('''    countdowns = CountdownStore(COUNTDOWN_PATH)
     app.cleanup_ctx.append(_toolbox_session)
 
 ''')
-blk=L(5838,6013) + '\n' + L(6452,8503) + '''
+blk=L(5366,5367) + '\n' + L(5838,6233) + '\n' + L(6452,8503) + '''
+    app.router.add_post('/api/home/countdowns/tool', post_countdown_tool)
     app.router.add_get('/api/home/countdowns', get_countdowns)
     app.router.add_post('/api/home/countdowns', post_countdown)
     app.router.add_get('/api/home/countdowns/convert', get_countdown_convert)

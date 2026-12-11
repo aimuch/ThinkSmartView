@@ -450,7 +450,27 @@ PROACTIVE_TOOLS = [
                         'required': ['enabled']},
     },
 ]
-TOOLS += QUIET_TOOLS + DOOR_TOOLS + WAKE_TOOLS + CARD_TOOLS + BROADCAST_TOOLS + PHOTO_TOOLS + LOOKS_TOOLS + KIDS_TOOLS + COOK_TOOLS + DAILY_TOOLS + FOCUS_TOOLS + STUDY_TOOLS + LISTEN_TOOLS + PAGE_TOOLS + ALBUM_TOOLS + PROACTIVE_TOOLS + home_tools.TOOLS
+COUNTDOWN_TOOLS = [   # 倒数日（工具箱的「倒数日」页，后端来自 fubin0478/thinksmart-view 的 CountdownStore）
+    {
+        'name': 'self.countdowns.manage',
+        'description': '家里的倒数日、纪念日、生日（不是闹钟、不是倒计时）。「帮我记个倒数日：中考 2027 年 6 月 20 日」action="add", title="中考", date="2027-06-20"；'
+                       '「妈妈生日是农历三月十二」action="add", title="妈妈生日", lunar_month=3, lunar_day=12, category="birthday", who="妈妈"；'
+                       '「每年 10 月 1 日结婚纪念日」action="add", title="结婚纪念日", month=10, day=1, category="anniv"；'
+                       '「在一起多少天了」这种已经过去的日子 kind="countup", date="起始那天"；「还有几天中考」「家里记了哪些日子」action="list", keyword=可选；'
+                       '「把中考改成 6 月 21 日」action="update"；「删掉中考」action="delete", keyword="中考"；「置顶中考」action="pin"；'
+                       '「打开倒数日」action="open"（屏幕上打开工具箱的倒数日页）。照返回的 text 念。',
+        'inputSchema': {'type': 'object', 'properties': {
+            'action': {'type': 'string', 'enum': ['add', 'update', 'list', 'delete', 'pin', 'unpin', 'open']},
+            'title': {'type': 'string'}, 'keyword': {'type': 'string'},
+            'date': {'type': 'string', 'description': '公历 YYYY-MM-DD（某一天、已经过了几天）；也可以写「农历三月十二」'},
+            'month': {'type': 'integer'}, 'day': {'type': 'integer'},
+            'lunar_month': {'type': 'integer'}, 'lunar_day': {'type': 'integer'},
+            'kind': {'type': 'string', 'enum': ['once', 'yearly_solar', 'yearly_lunar', 'countup']},
+            'category': {'type': 'string', 'enum': ['exam', 'birthday', 'anniv', 'life']},
+            'who': {'type': 'string'}}, 'required': ['action']},
+    },
+]
+TOOLS += QUIET_TOOLS + DOOR_TOOLS + WAKE_TOOLS + CARD_TOOLS + BROADCAST_TOOLS + PHOTO_TOOLS + LOOKS_TOOLS + KIDS_TOOLS + COOK_TOOLS + DAILY_TOOLS + FOCUS_TOOLS + STUDY_TOOLS + LISTEN_TOOLS + PAGE_TOOLS + ALBUM_TOOLS + PROACTIVE_TOOLS + COUNTDOWN_TOOLS + home_tools.TOOLS
 
 ALARM_WHEN = ('hours', 'minutes', 'seconds', 'time', 'date', 'days_from_today')
 
@@ -767,6 +787,14 @@ async def handle(payload, client=None):
                 text = _dumps(client.album_info())
             elif name == 'self.album.hide' and client:
                 text = _dumps(await client.album_hide_now())
+            elif name == 'self.countdowns.manage' and client:
+                act = str(args.get('action') or 'list')
+                body = {k: v for k, v in args.items() if v not in (None, '')}
+                if act in ('pin', 'unpin'):
+                    body.update(action='update', title=args.get('keyword') or args.get('title') or '', pinned=act == 'pin')
+                if act == 'open':
+                    client.open_page('tools.cd')
+                text = _dumps(await client.countdown_tool(body))
             elif name == 'self.screen.open_page' and client:
                 page = args.get('page')
                 if page in PAGES:

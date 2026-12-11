@@ -1042,6 +1042,9 @@ def register(app, hub_http=None):
     def _forget_state():
         pass
 
+    def internal(_request):
+        pass        # 只听 127.0.0.1：本机的语音工具（mcp.py）直接调
+
 
     def _etag_of(raw_bytes):
         return f'"{hashlib.blake2b(raw_bytes, digest_size=8).hexdigest()}"'
@@ -1096,7 +1099,7 @@ def register(app, hub_http=None):
         if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers={'ETag': etag})
         return web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag})
-    countdowns = CountdownStore(COUNTDOWN_PATH)
+    countdowns = CountdownStore(STATE / 'countdowns.json')
     cd_conv_memo = {}
     toolbox_reapers = []
 
@@ -1108,6 +1111,8 @@ def register(app, hub_http=None):
     app.cleanup_ctx.append(_toolbox_session)
 
 
+    def _who_of(v):
+        return v if isinstance(v, str) and v in FAMILY else ''
     cd_memo = {}
     cd_conv_memo = {}
 
@@ -1284,6 +1289,226 @@ def register(app, hub_http=None):
             return web.json_response({'ok': False, 'error': '保存失败，请稍后重试'}, status=503)
         _forget_state()
         return web.json_response({'ok': True, 'removed': removed, 'seq': countdowns.version})
+
+    async def post_countdown_tool(request):
+        """小麦语音桥接：增删查置顶与打开倒数日页面（不含法定节假日，只管家里自己的日子）。"""
+        internal(request)
+        if not _plg_on('countdown'):
+            return _plg_off_resp('家庭倒数日插件已关闭')
+        body = await body_of(request)
+        act = str(body.get('action') or 'list').strip().lower()
+        want_open = bool(body.get('open_ui')) or act in ('open', 'open_ui', 'show')
+        today = dt.datetime.now(LOCAL_TZ).date()
+        try:
+            if act in ('close', 'hide', 'back', 'exit'):
+                countdowns.trigger_close_ui()
+                _forget_state()
+                return web.json_response({'ok': True, 'close_ui': True, 'text': '好的，已关闭倒数日页面回到主页。'})
+
+            if act in ('open', 'open_ui', 'show'):
+                countdowns.trigger_open_ui()
+                _forget_state()
+                top = countdowns.state_summary(today).get('top')
+                tail = f'最近一条是{_cd_spoken_desc(top)}。' if top else '目前还没有添加倒数日，可以在屏幕上点击新建。'
+                return web.json_response({'ok': True, 'open_ui': True, 'text': f'好的，已在屏幕上打开倒数日页面。{tail}'})
+
+            if act in ('list', 'query', 'check', 'get'):
+                if want_open:
+                    countdowns.trigger_open_ui()
+                    _forget_state()
+                items = countdowns.list_enriched(today)
+                kw = ' '.join(str(body.get('keyword') or body.get('title') or '').split())
+                if not items:
+                    return web.json_response({'ok': True, 'text': '家里目前还没有添加倒数日或纪念日，可以对我说“帮我记个倒数日”'})
+                if kw:
+                    cat_alias = {'生日': 'birthday', '考试': 'exam', '纪念日': 'anniv', '正数日': 'countup'}
+                    hits = [e for e in items if kw in e['title'] or (e['who'] and kw in e['who'])
+                            or (cat_alias.get(kw) and (e['category'] == cat_alias[kw] or e['kind'] == cat_alias[kw]))]
+                    if hits:
+                        return web.json_response({'ok': True, 'text': '；'.join(_cd_spoken_desc(e) for e in hits[:5])})
+                    names = '、'.join(f'「{e["title"]}」' for e in items[:5])
+                    return web.json_response({'ok': True, 'text': f'家里还没有记「{kw}」；目前记着的有：{names}'})
+                active = [e for e in items if e['kind'] == 'countup' or e['days'] >= 0] or items
+                desc = '；'.join(_cd_spoken_desc(e) for e in active[:5])
+                more = f'；一共 {len(items)} 条，可以在屏幕倒数日页面查看全部' if len(items) > 5 else ''
+                return web.json_response({'ok': True, 'text': f'家里记着的日子：{desc}{more}'})
+
+            if act in ('add', 'create', 'set', 'update', 'edit', 'modify'):
+                title = ' '.join(str(body.get('title') or body.get('keyword') or '').split())
+                kw_match = ' '.join(str(body.get('keyword') or '').split())
+                if not title:
+                    return web.json_response({'ok': False, 'text': '要记什么日子呢？请告诉我名称和日期'})
+                existing_items = countdowns.list_enriched(today)
+                matched_existing = next((e for e in existing_items if e['title'] == title), None)
+                if matched_existing is None and act in ('update', 'edit', 'modify'):
+                    probe_kw = kw_match or title
+                    sub_hits = [e for e in existing_items if probe_kw and (probe_kw in e['title'] or e['title'] in probe_kw)]
+                    if len(sub_hits) == 1:
+                        matched_existing = sub_hits[0]
+                        if not body.get('title') or body.get('title') == probe_kw:
+                            title = matched_existing['title']
+                    elif len(sub_hits) > 1:
+                        names = '、'.join(f"「{e['title']}」" for e in sub_hits[:4])
+                        return web.json_response({'ok': False, 'text': f'找到多个相近的倒数日：{names}，请说清楚要改哪一个'})
+                raw_kind = str(body.get('kind') or '').strip().lower()
+                cal_hint = str(body.get('calendar') or '').strip().lower()
+                lunar_txt = str(body.get('lunar_date') or body.get('lunar') or '').strip()
+                date_str_raw = str(body.get('date') or '').strip()
+                if not lunar_txt and date_str_raw and re.search(r'(?:农历|阴历|旧历|正月|冬月|腊月|闰.{1,2}月|[初廿卅])', date_str_raw):
+                    lunar_txt = date_str_raw
+                lm, ld, lp = body.get('lunar_month'), body.get('lunar_day'), bool(body.get('lunar_leap'))
+                if isinstance(lm, str) and lm.strip().startswith('闰'):
+                    lp = True
+                    lm = lm.strip()[1:].strip()
+                is_lunar = (
+                    raw_kind == 'yearly_lunar'
+                    or cal_hint == 'lunar'
+                    or bool(lunar_txt)
+                    or (lm is not None and ld is not None)
+                    or bool(re.search(r'(?:农历|阴历|旧历)', title))
+                )
+                cat_guess = _infer_cd_cat(title, raw_kind or (matched_existing['kind'] if matched_existing else 'once'))
+                if not raw_kind or raw_kind not in CD_KINDS:
+                    if is_lunar:
+                        raw_kind = 'yearly_lunar'
+                    elif matched_existing is not None and body.get('repeat') is None and cal_hint != 'solar':
+                        raw_kind = matched_existing['kind']
+                    elif body.get('repeat') or (cat_guess in ('birthday', 'anniv') and not re.search(r'\d{4}', str(body.get('date') or ''))):
+                        raw_kind = 'yearly_solar'
+                    else:
+                        raw_kind = 'once'
+                payload = {
+                    'title': title,
+                    'kind': raw_kind,
+                    'category': body.get('category') or (matched_existing['category'] if matched_existing else cat_guess),
+                    'who': _who_of(body.get('who')) or str(body.get('who') or '').strip()[:8] or (matched_existing['who'] if matched_existing else ''),
+                    'pinned': bool(body['pinned']) if 'pinned' in body and body['pinned'] is not None else (matched_existing['pinned'] if matched_existing else False),
+                    'start_year': body.get('start_year') if body.get('start_year') is not None else (matched_existing['start_year'] if matched_existing else None),
+                }
+                if matched_existing is not None:
+                    payload['id'] = matched_existing['id']
+                def _cd_int(val, is_lunar_month=False):
+                    if isinstance(val, bool):
+                        raise ValueError('没听清具体月日数字，请再说一遍')
+                    if type(val) is int:
+                        return val
+                    if isinstance(val, float):
+                        if math.isfinite(val) and val.is_integer():
+                            return int(val)
+                        raise ValueError('没听清具体月日数字，请再说一遍')
+                    s_v = str(val or '').strip().rstrip('月日号')
+                    if is_lunar_month and s_v in ('正', '元'):
+                        return 1
+                    if is_lunar_month and s_v == '冬':
+                        return 11
+                    if is_lunar_month and s_v == '腊':
+                        return 12
+                    n_v = _parse_cn_num(s_v)
+                    if n_v is not None:
+                        return n_v
+                    raise ValueError('没听清具体月日数字，请再说一遍')
+
+                if raw_kind == 'yearly_lunar':
+                    if lm is None or ld is None:
+                        if not (lunar_txt or date_str_raw) and matched_existing is not None and matched_existing.get('kind') == 'yearly_lunar':
+                            lm, ld = matched_existing.get('lunar_month'), matched_existing.get('lunar_day')
+                            if 'lunar_leap' not in body:
+                                lp = bool(matched_existing.get('lunar_leap'))
+                        else:
+                            lm, ld, lp = parse_lunar_spec(lunar_txt or body.get('date') or '')
+                    payload.update(lunar_month=_cd_int(lm, is_lunar_month=True), lunar_day=_cd_int(ld), lunar_leap=bool(lp))
+                elif raw_kind == 'yearly_solar':
+                    m_v, d_v = body.get('month'), body.get('day')
+                    if (m_v is None or d_v is None) and not date_str_raw and matched_existing is not None and matched_existing.get('kind') == 'yearly_solar':
+                        m_v, d_v = matched_existing.get('month'), matched_existing.get('day')
+                    if m_v is None or d_v is None:
+                        raw_dt_s = re.sub(r'\s+', '', str(body.get('date') or '').strip())
+                        m_yr = re.search(r'(\d{4})', raw_dt_s)
+                        rest_s = re.sub(r'^(?:今年|明年|后年|去年|\d{4}[-/.年])', '', raw_dt_s)
+                        mm_s = dd_s = None
+                        m_md_s = re.fullmatch(r'(\d{1,2})[-/.月](\d{1,2})[日号]?', rest_s)
+                        if m_md_s:
+                            mm_s, dd_s = int(m_md_s.group(1)), int(m_md_s.group(2))
+                        elif '月' in rest_s:
+                            mp_s, dp_s = rest_s.split('月', 1)
+                            mm_s = _parse_cn_num(mp_s)
+                            dd_s = _parse_cn_num(dp_s.rstrip('日号'))
+                        if mm_s and dd_s:
+                            try:
+                                dt.date(2024, mm_s, dd_s)
+                                m_v, d_v = mm_s, dd_s
+                            except ValueError:
+                                m_v = d_v = None
+                        if m_v is None or d_v is None:
+                            sd = _parse_voice_solar(body.get('date'), today)
+                            if sd is None:
+                                return web.json_response({'ok': False, 'text': '没听清公历几月几日，请再说一下日期'})
+                            m_v, d_v = sd.month, sd.day
+                        if m_yr and not payload.get('start_year') and 1920 <= int(m_yr.group(1)) < today.year:
+                            payload['start_year'] = int(m_yr.group(1))
+                    payload.update(month=_cd_int(m_v), day=_cd_int(d_v))
+                else:
+                    raw_d = str(body.get('date') or '').strip()
+                    if not raw_d and not lunar_txt and matched_existing is not None and matched_existing.get('kind') in ('once', 'countup') and matched_existing.get('date'):
+                        sd = dt.date.fromisoformat(matched_existing['date'])
+                    elif is_lunar and not re.fullmatch(r'\d{4}-\d{1,2}-\d{1,2}', raw_d):
+                        if lm is None or ld is None:
+                            lm, ld, lp = parse_lunar_spec(lunar_txt or raw_d)
+                        sd, _ = _next_lunar_occ(today, _cd_int(lm, is_lunar_month=True), _cd_int(ld), bool(lp))
+                    else:
+                        sd = _parse_voice_solar(body.get('date') or ('今天' if raw_kind == 'countup' else ''), today, prefer_past=(raw_kind == 'countup'))
+                    if sd is None:
+                        return web.json_response({'ok': False, 'text': '没听清具体哪一天，请说清楚年月日'})
+                    payload['date'] = sd.isoformat()
+                saved = await _io(countdowns.upsert, payload)
+                if want_open:
+                    countdowns.trigger_open_ui()
+                _forget_state()
+                pin_s = '，并已置顶到主页' if saved.get('pinned') else ''
+                verb = '更新' if matched_existing is not None else '记下'
+                return web.json_response({'ok': True, 'item': saved, 'updated': matched_existing is not None, 'text': f'好的，已{verb}{_cd_spoken_desc(saved)}{pin_s}'})
+
+            if act in ('delete', 'remove', 'cancel'):
+                items = countdowns.list_enriched(today)
+                if not items:
+                    return web.json_response({'ok': False, 'text': '家里现在没有倒数日记录'})
+                cid = str(body.get('id') or '').strip()
+                kw = ' '.join(str(body.get('keyword') or body.get('title') or '').split())
+                if cid and re.fullmatch(r'[0-9a-f]{12}', cid):
+                    hits = [e for e in items if e['id'] == cid]
+                elif kw:
+                    exact = [e for e in items if e['title'] == kw]
+                    hits = exact if len(exact) == 1 else [e for e in items if kw in e['title']]
+                else:
+                    hits = items if len(items) == 1 else []
+                if len(hits) != 1:
+                    names = '、'.join(f'「{e["title"]}」' for e in items[:6])
+                    return web.json_response({'ok': False, 'text': f'要删除哪一条倒数日？目前有：{names}'})
+                removed = await _io(countdowns.remove, hits[0]['id'])
+                _forget_state()
+                return web.json_response({'ok': True, 'text': f'已删除倒数日「{removed["title"]}」'})
+
+            if act in ('pin', 'unpin'):
+                items = countdowns.list_enriched(today)
+                if not items:
+                    return web.json_response({'ok': False, 'text': '家里现在没有倒数日记录'})
+                kw = ' '.join(str(body.get('keyword') or body.get('title') or '').split())
+                exact = [e for e in items if kw and e['title'] == kw]
+                hits = exact if len(exact) == 1 else ([e for e in items if kw in e['title']] if kw else (items if len(items) == 1 else []))
+                if len(hits) != 1:
+                    names = '、'.join(f'「{e["title"]}」' for e in items[:6])
+                    return web.json_response({'ok': False, 'text': f'要把哪一条置顶到主页？目前有：{names}'})
+                want_pin = (act == 'pin') and (body.get('pinned') is not False)
+                updated = await _io(countdowns.set_pin, hits[0]['id'], want_pin)
+                if want_open:
+                    countdowns.trigger_open_ui()
+                _forget_state()
+                return web.json_response({'ok': True, 'text': f'已将「{updated["title"]}」{"置顶到屏幕主页" if want_pin else "取消主页置顶"}'})
+        except (ValueError, OverflowError, LookupError) as exc:
+            return web.json_response({'ok': False, 'text': str(exc)})
+        except OSError:
+            return web.json_response({'ok': False, 'text': '倒数日保存失败，请稍后再试'})
+        return web.json_response({'ok': False, 'text': '不支持的倒数日操作'}, status=400)
 
     # ---------- 学习工具箱：英语快查词典 / 发音代理 / 生词本持久化 ----------
     dict_memo = {}
@@ -3357,6 +3582,7 @@ def register(app, hub_http=None):
     app.router.add_get('/api/home/worldclock/weather', worldclock_weather_api)
     app.router.add_get('/api/home/checkins', checkins_api)
     app.router.add_post('/api/home/checkins', checkins_api)
+    app.router.add_post('/api/home/countdowns/tool', post_countdown_tool)
     app.router.add_get('/api/home/countdowns', get_countdowns)
     app.router.add_post('/api/home/countdowns', post_countdown)
     app.router.add_get('/api/home/countdowns/convert', get_countdown_convert)

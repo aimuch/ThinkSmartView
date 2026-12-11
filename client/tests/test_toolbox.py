@@ -55,3 +55,21 @@ async def test_countdowns_and_medicine(toolbox):
         assert d['today_log'].get(f"{it['id']}|23:59")
         d = await (await c.post('/api/home/checkins', json={'action': 'delete', 'id': it['id']})).json()
         assert d['items'] == []
+
+
+@pytest.mark.asyncio
+async def test_countdown_voice_tool(toolbox):
+    """说「帮我记个倒数日」走 /api/home/countdowns/tool（mcp.py 的 self.countdowns.manage）：加、问、删，回一句话。"""
+    app = web.Application()
+    toolbox.register(app, fake_hub)
+    async with TestClient(TestServer(app)) as c:
+        d = await (await c.post('/api/home/countdowns/tool', json={'action': 'add', 'title': '中考', 'date': '2030-06-20'})).json()
+        assert d['ok'] and '中考' in d['text']
+        d = await (await c.post('/api/home/countdowns/tool', json={'action': 'add', 'title': '妈妈生日', 'lunar_month': 3, 'lunar_day': 12})).json()
+        assert d['ok']
+        d = await (await c.post('/api/home/countdowns/tool', json={'action': 'list'})).json()
+        assert '中考' in d['text'] and '妈妈生日' in d['text']
+        d = await (await c.post('/api/home/countdowns/tool', json={'action': 'delete', 'keyword': '中考'})).json()
+        assert d['ok']
+        items = (await (await c.get('/api/home/countdowns')).json())['items']
+        assert [x['title'] for x in items] == ['妈妈生日'] and items[0]['kind'] == 'yearly_lunar'

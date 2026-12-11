@@ -4161,6 +4161,18 @@ class Client:
             log.info('auto update at night: client %s system %s', *want)
             update.request('install', *want)
 
+    async def countdown_tool(self, body):
+        """倒数日的语音工具：转给本机工具箱的 /api/home/countdowns/tool（toolbox.py），回 {success, text}。"""
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
+                async with s.post(f"http://127.0.0.1:{self.cfg.get('port') or 8090}/api/home/countdowns/tool", json=body) as r:
+                    data = await r.json(content_type=None)
+        except Exception as e:  # noqa: BLE001
+            return {'success': False, 'reason': f'倒数日暂时用不了（{type(e).__name__}）'}
+        if body.get('action') not in ('open',):
+            self.events.publish('countdowns', {'changed': time.time()})
+        return {'success': bool(data.get('ok', True)), 'text': data.get('text') or ''}
+
     def set_auto_update(self, enabled):
         self.cfg['auto_update'] = bool(enabled)
         config.save(auto_update=bool(enabled))

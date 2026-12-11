@@ -1857,6 +1857,7 @@ function renderAlarms() {
   const chips = timers.map(v => `<div class="na timer">倒计时 <b data-left="${v.at}">${left(v.at)}</b>${v.label ? esc(v.label) : ''}</div>`);
   if (next) chips.push(`<div class="na">${KIND_ICON[next.kind]} <b>${dayText(next.at)} ${hhmm(next.at)}</b>${esc(next.label || '')}</div>`);
   if (!a.synced && a.items.length) chips.unshift('<div class="na paused">时间未同步，闹钟暂停</div>');
+  chips.push(...daysChips());
   $('nextAlarms').innerHTML = chips.join('');
   // settings: the list, the tones, the missed ones
   $('alarmCount').textContent = a.items.length ? `${a.items.length} 条` : '';
@@ -3427,3 +3428,33 @@ function showLyric() {
   const text = cur ? cur.text : '';
   if (text && $('nowSub').textContent !== '♪ ' + text) { $('nowSub').textContent = '♪ ' + text; $('nowSub').classList.add('lyric'); }
 }
+
+/* ---- 首页和仪表盘：最近的倒数日、今天的药（工具箱的倒数日、吃药提醒；来自 fubin0478/thinksmart-view） ---- */
+ui.days = { cd: null, med: null };
+function daysInfo() {
+  const out = [], cd = ui.days.cd, m = ui.days.med;
+  if (cd) out.push({ k: 'cd', icon: '📅', strong: cd.title, text: cd.kind === 'countup' ? `第 ${Math.abs(cd.days) + 1} 天` : cd.days === 0 ? '就是今天' : `还有 ${cd.days} 天`,
+    say: cd.kind === 'countup' ? `${cd.title}第 ${Math.abs(cd.days) + 1} 天` : cd.days === 0 ? `今天是${cd.title}` : `离${cd.title}还有 ${cd.days} 天` });
+  if (m && m.due_now) out.push({ k: 'meds', icon: '💊', strong: `${m.due_now} 次`, text: '药到点了', hot: true, say: `有 ${m.due_now} 次药到点了` });
+  else if (m && m.pending) out.push({ k: 'meds', icon: '💊', strong: `${m.pending} 次`, text: `药今天还没吃${m.next_label ? ' · ' + m.next_label : ''}`, say: `今天还有 ${m.pending} 次药` });
+  return out;
+}
+function daysChips() {
+  return daysInfo().map(x => `<div class="na days${x.hot ? ' hot' : ''}" data-days="${x.k}">${x.icon} <b>${esc(x.strong)}</b>${esc(x.text)}</div>`);
+}
+window.daysInfo = daysInfo;
+async function loadDays() {
+  if (DEMO !== null) return;
+  try {
+    const [c, m] = await Promise.all([fetch('/api/home/countdowns', { cache: 'no-store' }).then(r => r.json()), fetch('/api/home/checkins', { cache: 'no-store' }).then(r => r.json())]);
+    const items = (c && c.items) || [];
+    ui.days.cd = items.find(x => x.pinned) || items.filter(x => x.kind !== 'countup' && x.days >= 0).sort((a, b) => a.days - b.days)[0] || null;
+    ui.days.med = m && m.ok !== false && m.total ? m : null;
+  } catch (e) { return; }
+  if (ui.alarms) renderAlarms();
+  if (window.dashRender) window.dashRender();
+}
+document.addEventListener('click', e => { const b = e.target.closest('#nextAlarms [data-days], #dash [data-days]'); if (b && window.openTools) window.openTools(true, b.dataset.days); });
+handlers.countdowns = () => loadDays();
+setTimeout(loadDays, 3000);
+setInterval(loadDays, 5 * 60000);
