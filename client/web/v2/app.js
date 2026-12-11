@@ -959,6 +959,7 @@ function renderMedia() {
     };
     tick(); nowTimer = setInterval(tick, 30000);
   }
+  lyricsFor(music ? now : null);
   if (window.dashMedia) window.dashMedia();        // 仪表盘的「音乐和电台」卡片马上跟着变
   if (!m) return;
   $('mediaNow').textContent = now ? `正在放：${now.name}` : '';
@@ -3398,3 +3399,27 @@ $('svcBtn').addEventListener('click', () => {
   $('svcBtn').textContent = open ? '收起' : '看看';
   if (open) renderServices();
 });
+
+/* ---- 歌词（来自 fubin0478/thinksmart-view）：放歌时底栏第二行换成正在唱的那句（Navidrome 的歌词、.lrc、歌曲里带的） ---- */
+const ly = { id: '', lines: [], timer: 0, now: null };
+async function lyricsFor(now) {
+  ly.now = now;
+  clearInterval(ly.timer); ly.timer = 0;
+  if (!now) { ly.id = ''; ly.lines = []; return; }
+  if (now.id !== ly.id) {
+    ly.id = now.id; ly.lines = [];
+    if (DEMO === null) {
+      try { const r = await (await fetch('/api/media/lyrics/' + encodeURIComponent(now.id), { cache: 'no-store' })).json(); if (ly.id === now.id) ly.lines = (r.lines || []).filter(l => l.time < 99999); } catch (e) { /* 没有歌词 */ }
+    }
+  }
+  if (ly.lines.length > 1) { showLyric(); ly.timer = setInterval(showLyric, 500); }
+}
+function showLyric() {
+  const now = ly.now;
+  if (!now || !ly.lines.length || document.body.classList.contains('screen-dark')) return;
+  const pos = (now.at || 0) + (now.paused ? 0 : Date.now() / 1000 - (now.since || Date.now() / 1000));
+  let cur = null;
+  for (const l of ly.lines) { if (l.time <= pos + 0.2) cur = l; else break; }
+  const text = cur ? cur.text : '';
+  if (text && $('nowSub').textContent !== '♪ ' + text) { $('nowSub').textContent = '♪ ' + text; $('nowSub').classList.add('lyric'); }
+}

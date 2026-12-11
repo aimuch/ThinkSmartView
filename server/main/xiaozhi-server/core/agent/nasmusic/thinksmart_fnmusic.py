@@ -1,0 +1,747 @@
+"""fnOS Music (飞牛音乐 / trim.music) native HTTP API client for ThinkSmart View.
+
+Implements `/music/api/v1` authentication (SHA-256 password login + `music-token`
+session cookie + `authx` MD5 request signature), library browsing (playlists,
+albums, tracks, favorites, search), synced LRC lyrics, cover art proxy, and
+Range-capable lossless audio streaming.
+
+2026-12-10 Claude r32, compared with the published third-party clients (there is no official API document):
+a session that ended is answered with HTTP 401/403 or with code 99999 or 120001; a refused password also with 120001.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import http.client
+import json
+import math
+import random
+import re
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+_SIGN_KEY = 'NDzZTVxnRKP8Z0jXg1VAMonaG8akvh'
+_API_KEY = '6D5602D4-A342-4799-A0F0-BB795E7167D0'
+_API_PREFIX = '/music/api/v1'
+_MAX_API_BYTES = 4 * 1024 * 1024
+_MAX_COVER_BYTES = 2 * 1024 * 1024
+_COVER_CACHE_MAX = 48
+_COVER_CACHE_BYTES = 8 * 1024 * 1024
+_NEGATIVE_COVER_TTL = 300.0
+_CACHE_ENTRY_MAX = 8
+_STAR_CACHE_TTL = 20.0
+_PL_CACHE_TTL = 45.0
+_RASTER_TYPES = frozenset({'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'})
+_LOSSLESS_FORMATS = frozenset({'FLAC', 'WAV', 'ALAC', 'APE', 'AIFF', 'DSF', 'DFF', 'WV'})
+_SESSION_GONE = frozenset({99999, 120001, 401, 403})
+_LYRIC_RANK = {1: 3, 2: 2, 4: 1}        # `source` of a lyric: inside the song, .lrc beside it, typed in by hand
+_REFUSED_TTL = 60.0                     # do not send a password again that was just refused (the account could be locked)
+
+_SESSION_LOCK = threading.Lock()
+_SESSIONS: dict[str, dict[str, object]] = {}
+_REFUSED: dict[str, tuple[float, str]] = {}
+_LOGIN_LOCKS_GUARD = threading.Lock()
+_LOGIN_LOCKS: dict[str, threading.Lock] = {}
+_COVER_LOCK = threading.Lock()
+_COVER_CACHE: dict[tuple[str, str, int], tuple[float, bytes | None, str]] = {}
+_STAR_LOCK = threading.Lock()
+_STAR_CACHE: dict[str, tuple[float, set[str]]] = {}
+_PL_LOCK = threading.Lock()
+_PL_CACHE: dict[str, tuple[float, list[dict]]] = {}
+
+
+def clear_caches() -> None:
+    with _SESSION_LOCK:
+        _SESSIONS.clear()
+        _REFUSED.clear()
+    with _COVER_LOCK:
+        _COVER_CACHE.clear()
+    with _STAR_LOCK:
+        _STAR_CACHE.clear()
+    with _PL_LOCK:
+        _PL_CACHE.clear()
+
+
+def _login_lock_for(sig: str) -> threading.Lock:
+    with _LOGIN_LOCKS_GUARD:
+        lk = _LOGIN_LOCKS.get(sig)
+        if lk is None:
+            if len(_LOGIN_LOCKS) >= _CACHE_ENTRY_MAX * 2:
+                _LOGIN_LOCKS.clear()
+            lk = threading.Lock()
+            _LOGIN_LOCKS[sig] = lk
+        return lk
+
+
+def _cap_put(cache: dict, key: str, val, max_entries: int = _CACHE_ENTRY_MAX) -> None:
+    cache.pop(key, None)
+    while len(cache) >= max_entries:
+        cache.pop(next(iter(cache)), None)
+    cache[key] = val
+
+
+def _subsonic_helpers():
+    import thinksmart_subsonic as ss
+    return ss
+
+
+def _base_url_of(raw_url: str) -> str:
+    sp = urllib.parse.urlsplit(raw_url)
+    host = sp.hostname or ''
+    host_fmt = f'[{host}]' if ':' in host else host
+    netloc = f'{host_fmt}:{sp.port}' if sp.port is not None else host_fmt
+    base_path = re.sub(r'(?:/music/api/v1|/music|/trim\.music|/v)/?$', '', sp.path or '', flags=re.I).rstrip('/')
+    return f'{sp.scheme}://{netloc}{base_path}'
+
+
+def _cfg_sig(sub: dict) -> str:
+    creds = ('fnmusic', sub.get('url'), sub.get('username'), sub.get('subsonic_password'))
+    return hashlib.sha256(repr(creds).encode('utf-8')).hexdigest()
+
+
+def _device_id(sig: str) -> str:
+    return hashlib.md5(f'thinksmart-view:{sig}'.encode('utf-8')).hexdigest()
+
+
+def _sign_request(method: str, pathname: str, params: dict | None, body_text: str) -> str:
+    if method.upper() == 'GET':
+        items = sorted((k, v) for k, v in (params or {}).items() if v is not None)
+        data = '&'.join(f'{k}={v}' for k, v in items)
+    else:
+        data = body_text or ''
+    nonce = str(random.randint(100000, 999999))
+    ts = str(int(time.time() * 1000))
+    digest = hashlib.md5(data.encode('utf-8')).hexdigest()
+    raw = f'{_SIGN_KEY}_{pathname}_{nonce}_{ts}_{digest}_{_API_KEY}'
+    sig = hashlib.md5(raw.encode('utf-8')).hexdigest()
+    return f'nonce={nonce}&timestamp={ts}&sign={sig}'
+
+
+def _open_checked(req: urllib.request.Request, timeout: float):
+    ss = _subsonic_helpers()
+    sp = urllib.parse.urlsplit(req.full_url)
+    if not sp.hostname or not ss._is_allowed_subsonic_host(sp.hostname, resolve_dns=False):
+        raise ValueError('服务器地址不允许访问（仅允许局域网或公网地址）')
+    return ss._DIRECT_OPENER.open(req, timeout=timeout)
+
+
+class _HttpStatus(RuntimeError):
+    def __init__(self, code: int):
+        super().__init__(f'飞牛音乐返回 HTTP {code}')
+        self.code = code
+
+
+def _session_gone(code, msg) -> bool:
+    return code in _SESSION_GONE or 'token' in str(msg or '').lower()
+
+
+def _cookie(token: str) -> str:
+    return f'music-token={urllib.parse.quote(token, safe="")}'
+
+
+def _raw_request(sub: dict, method: str, path: str, params: dict | None = None, body: dict | None = None, *, token: str = '', timeout: float = 6.0):
+    ss = _subsonic_helpers()
+    url_base = str(sub.get('url') or '').strip()
+    norm_url, err = ss.validate_subsonic_url(url_base, resolve_dns=False)
+    if err or not norm_url:
+        raise ValueError(err or '飞牛音乐服务器地址无效')
+    base_url = _base_url_of(norm_url)
+    pathname = _API_PREFIX + path
+    qs = urllib.parse.urlencode(
+        [(k, str(v)) for k, v in (params or {}).items() if v is not None],
+        quote_via=urllib.parse.quote,
+    )
+    full_url = f'{base_url}{pathname}' + (f'?{qs}' if qs else '')
+    body_text = '' if body is None else json.dumps(body, ensure_ascii=False, separators=(',', ':'))
+    headers = {
+        'User-Agent': 'ThinkSmartView-FnMusic/1.0',
+        'Accept': 'application/json',
+        'authx': _sign_request(method, pathname, params, body_text),
+    }
+    if body is not None:
+        headers['Content-Type'] = 'application/json'
+    if token:
+        headers['Cookie'] = _cookie(token)
+    data_bytes = None if body is None else body_text.encode('utf-8')
+    req = urllib.request.Request(full_url, data=data_bytes, headers=headers, method=method.upper())
+    try:
+        with _open_checked(req, timeout=timeout) as resp:
+            raw = ss._read_bounded(resp, _MAX_API_BYTES)
+    except urllib.error.HTTPError as e:
+        with e:
+            try:
+                j = json.loads(e.read(4096).decode('utf-8', 'replace'))
+            except Exception:
+                j = None
+        j = j if isinstance(j, dict) else {}
+        if e.code in (401, 403) or _session_gone(j.get('code'), j.get('msg')):
+            raise PermissionError('飞牛音乐登录会话已过期') from None
+        if j.get('msg'):
+            raise RuntimeError(ss._redact_err_text(j['msg'])) from None
+        raise _HttpStatus(e.code) from None
+    except (OSError, http.client.HTTPException) as e:      # URLError is an OSError
+        raise RuntimeError(f'无法连接飞牛音乐：{ss.net_error_text(e)}') from None
+
+    try:
+        j = json.loads(raw.decode('utf-8'))
+    except Exception:
+        # without the music app (or on another port) the NAS answers every path with its web page
+        raise RuntimeError('这个地址打开的不是飞牛音乐，请确认 NAS 上已安装并启动「飞牛音乐」，端口一般是 5666') from None
+    if not isinstance(j, dict):
+        raise RuntimeError('飞牛音乐响应格式异常')
+    if j.get('code') in (0, 200):
+        return j.get('data')
+    msg = str(j.get('msg') or '').strip()
+    if j.get('code') == 120002:
+        raise RuntimeError('这个账号在飞牛音乐里已被停用')
+    if _session_gone(j.get('code'), msg):
+        raise PermissionError('飞牛音乐登录会话已过期')
+    raise RuntimeError(ss._redact_err_text(msg) or f'飞牛音乐错误码 {j.get("code")}')
+
+
+def _login(sub: dict, *, store: bool = True, timeout: float = 6.0) -> str:
+    sig = _cfg_sig(sub)
+    username = str(sub.get('username') or '').strip()
+    password = str(sub.get('subsonic_password') or '')
+    if not username or not password:
+        raise ValueError('请先填写飞牛音乐账号和密码')
+    with _SESSION_LOCK:
+        was = _REFUSED.get(sig)
+    if store and was and time.monotonic() - was[0] < _REFUSED_TTL:
+        raise RuntimeError(was[1])
+    pw_hash = hashlib.sha256(password.encode('utf-8')).hexdigest()
+    try:
+        data = _raw_request(
+            sub,
+            'POST',
+            '/user/password-login',
+            body={'username': username, 'password': pw_hash, 'deviceId': _device_id(sig)},
+            token='',
+            timeout=timeout,
+        )
+    except PermissionError:
+        text = '飞牛音乐不接受这个用户名或密码。平时用 NAS 账号授权登录的，要先在飞牛音乐里给这个账号设置音乐密码'
+        with _SESSION_LOCK:
+            _cap_put(_REFUSED, sig, (time.monotonic(), text))
+        raise RuntimeError(text) from None
+    token = str((data or {}).get('userToken') or '').strip() if isinstance(data, dict) else ''
+    if not token or any(c in token for c in ('\r', '\n', ';', '\x00')):
+        raise RuntimeError('飞牛音乐登录失败：未返回有效会话令牌，请检查账号密码')
+    with _SESSION_LOCK:
+        _REFUSED.pop(sig, None)
+        if store:
+            _cap_put(_SESSIONS, sig, {'token': token, 'at': time.monotonic()})
+    return token
+
+
+def _get_token(sub: dict, *, force: bool = False, failed_token: str = '', isolate: bool = False, timeout: float = 6.0) -> str:
+    if isolate:
+        return _login(sub, store=False, timeout=timeout)
+    sig = _cfg_sig(sub)
+    if not force and not failed_token:
+        with _SESSION_LOCK:
+            ent = _SESSIONS.get(sig)
+            if ent and (time.monotonic() - float(ent.get('at') or 0)) < 1800:
+                return str(ent['token'])
+    with _login_lock_for(sig):
+        if not force:
+            with _SESSION_LOCK:
+                ent = _SESSIONS.get(sig)
+                if ent and (time.monotonic() - float(ent.get('at') or 0)) < 1800:
+                    cur_tok = str(ent['token'])
+                    if not failed_token or cur_tok != failed_token:
+                        return cur_tok
+        return _login(sub, store=True, timeout=timeout)
+
+
+def _with_token(sub: dict, timeout: float, call):
+    """call(token); a session that the server no longer accepts is replaced once."""
+    token = _get_token(sub, timeout=timeout)
+    for last in (False, True):
+        try:
+            return call(token)
+        except PermissionError:
+            if last:
+                raise RuntimeError('飞牛音乐拒绝了这次请求，请检查这个账号的权限') from None
+        except urllib.error.HTTPError as e:
+            e.close()
+            if last or e.code not in (401, 403):
+                raise _HttpStatus(e.code) from None
+        token = _get_token(sub, failed_token=token, timeout=timeout)
+
+
+def _api(sub: dict, method: str, path: str, params: dict | None = None, body: dict | None = None, timeout: float = 6.0):
+    return _with_token(sub, timeout, lambda token: _raw_request(
+        sub, method, path, params=params, body=body, token=token, timeout=timeout))
+
+
+def _rows(data) -> list[dict]:
+    rows = data.get('list') if isinstance(data, dict) else data
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+def _cover_urls(cover_id: str) -> tuple[str, str]:
+    cid = str(cover_id or '').strip()
+    if not cid:
+        return '', ''
+    q = urllib.parse.quote(cid, safe='')
+    return f'/api/music/subsonic/cover/{q}?size=500&source=fnmusic', f'/api/music/subsonic/cover/{q}?size=240&source=fnmusic'
+
+
+def _num_int(val) -> int:
+    if isinstance(val, bool) or val is None:
+        return 0
+    try:
+        f = float(val)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return int(round(f)) if math.isfinite(f) and f >= 0 else 0
+
+
+def _format_track(t: dict, server_name: str = '飞牛音乐') -> dict:
+    guid = str(t.get('guid') or '').strip()
+    title = str(t.get('title') or '未知歌曲').strip()
+    artists_raw = t.get('artists') if isinstance(t.get('artists'), list) else []
+    artist = ' / '.join(str(a.get('name') or '').strip() for a in artists_raw if isinstance(a, dict) and a.get('name')) or '未知歌手'
+    album_obj = t.get('album') if isinstance(t.get('album'), dict) else {}
+    album = str(album_obj.get('name') or '').strip()
+    cover_id = str(album_obj.get('coverId') or t.get('coverId') or '').strip()
+    cover, cover_thumb = _cover_urls(cover_id)
+    dur_raw = t.get('duration')
+    try:
+        # fnOS Music API returns track duration in milliseconds
+        dur_f = float(dur_raw) if (dur_raw is not None and not isinstance(dur_raw, bool)) else 0.0
+        dur = max(0, min(86400, int(round(dur_f / 1000.0)))) if math.isfinite(dur_f) else 0
+    except (TypeError, ValueError, OverflowError):
+        dur = 0
+    spec = t.get('audioSpec') if isinstance(t.get('audioSpec'), dict) else {}
+    fmt = str(spec.get('format') or spec.get('container') or spec.get('codec') or '').upper().lstrip('.')
+    bit_depth = _num_int(spec.get('bitDepth'))
+    sr = _num_int(spec.get('sampleRate'))
+    br = _num_int(spec.get('bitrate') or spec.get('bitRate'))
+    if br > 10000:
+        br = br // 1000
+    is_lossless = fmt in _LOSSLESS_FORMATS
+    if bit_depth >= 24 or sr >= 88200:
+        badge = f'Hi-Res {fmt}' if fmt else 'Hi-Res'
+    elif is_lossless:
+        badge = f'无损 {fmt}'
+    elif fmt and br:
+        badge = f'{fmt} {br}k'
+    else:
+        badge = fmt or 'NAS'
+    return {
+        'mid': f'fn:{guid}',
+        'subsonic_id': guid,
+        'media_mid': '',
+        'title': title,
+        'artist': artist,
+        'album': album,
+        'cover': cover,
+        'thumb': cover_thumb or cover,
+        'duration': dur,
+        'vip': False,
+        'source': server_name or '飞牛音乐',
+        'quality': badge,
+        'url': None,
+        'is_local': False,
+        'is_live': False,
+        'is_subsonic': True,
+        'nas_source': 'fnmusic',
+        **({'starred': True} if t.get('isFavorite') is True else {}),
+    }
+
+
+def _track_list(data, server_name: str) -> list[dict]:
+    return [_format_track(r, server_name) for r in _rows(data) if r.get('guid') and r.get('accessStatus') in (None, 0)]
+
+
+def ping(sub: dict, timeout: float = 6.0) -> dict[str, object]:
+    ss = _subsonic_helpers()
+    deadline = time.monotonic() + max(float(timeout or 6.0), 7.5)
+    try:
+        t1 = max(2.0, min(5.0, deadline - time.monotonic()))
+        token = _get_token(sub, isolate=True, timeout=t1)
+        t2 = max(2.0, deadline - time.monotonic())
+        data = _raw_request(sub, 'GET', '/track/list', params={'page': 1, 'size': 1}, token=token, timeout=t2)
+        total = _num_int(data.get('total')) if isinstance(data, dict) else 0
+        ver = f'fnOS Music · {total} 首' if total else 'fnOS Music'
+        return {
+            'ok': True,
+            'server_type': '飞牛音乐',
+            'server_version': ver,
+            'detail': f'曲库里有 {total} 首歌' if total else '',
+            'api_version': 'v1',
+            'open_subsonic': False,
+        }
+    except Exception as e:
+        return {'ok': False, 'error': ss._redact_err_text(e) or '连接飞牛音乐失败'}
+
+
+def get_playlists(sub: dict, timeout: float = 5.0, force: bool = False) -> tuple[list[dict], str | None]:
+    sig = _cfg_sig(sub)
+    now = time.monotonic()
+    if not force:
+        with _PL_LOCK:
+            hit = _PL_CACHE.get(sig)
+            if hit and (now - hit[0]) < _PL_CACHE_TTL:
+                return [dict(x) for x in hit[1]], None
+
+    name = str(sub.get('name') or '飞牛音乐').strip() or '飞牛音乐'
+    builtin = [
+        {'id': 'fnmusic:random', 'name': f'{name} · 随机漫游', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'random'},
+        {'id': 'fnmusic:starred', 'name': f'{name} · 收藏红心', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'starred'},
+        {'id': 'fnmusic:albums', 'name': f'{name} · 专辑列表', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'albums'},
+    ]
+    try:
+        data = _api(sub, 'GET', '/playlist/list', params={'page': 1, 'size': 200}, timeout=timeout)
+        rows = [p for p in _rows(data) if p.get('guid')]
+        counts = {str(p['guid']): _num_int(p['trackCount']) for p in rows if p.get('trackCount') is not None}
+        missing = [str(p['guid']) for p in rows if str(p['guid']) not in counts]
+        # The list often comes without the number of songs. How several ids have to be joined is not documented, so ask
+        # for all of them first and then one by one, as long as that stays quick; a number that stays unknown is not shown.
+        until = time.monotonic() + 1.5
+        for ids in ([','.join(missing[:60])] if len(missing) > 1 else []) + missing[:12]:
+            if time.monotonic() > until or ids in counts:
+                continue
+            try:
+                det = _api(sub, 'GET', '/playlist/batch-detail', params={'guids': ids}, timeout=min(timeout, 2.0))
+                counts.update({str(p['guid']): _num_int(p['trackCount']) for p in _rows(det) if p.get('guid') and p.get('trackCount') is not None})
+            except Exception:
+                if ',' not in ids:
+                    break
+            if all(g in counts for g in missing):
+                break
+        custom = []
+        for p in rows:
+            pid = str(p['guid'])
+            c1, _ = _cover_urls(str(p.get('coverId') or ''))
+            custom.append({
+                'id': f'fnmusic:pl:{pid}',
+                'name': str(p.get('name') or '未命名歌单').strip(),
+                'count': counts.get(pid),
+                'cover': c1,
+                'is_subsonic': True,
+                'nas_source': 'fnmusic',
+                'kind': 'playlist',
+            })
+        res = builtin + custom
+        with _PL_LOCK:
+            _cap_put(_PL_CACHE, sig, (time.monotonic(), [dict(x) for x in res]))
+        return res, None
+    except Exception as e:
+        return [], _subsonic_helpers()._redact_err_text(e) or '获取飞牛音乐歌单失败'
+
+
+def get_albums(sub: dict, album_type: str = 'newest', size: int = 40, offset: int = 0, timeout: float = 5.0) -> tuple[list[dict], str | None]:
+    sz = max(1, min(100, int(size or 40)))
+    page = max(1, int(offset or 0) // sz + 1)
+    sort = 'name,asc' if album_type in ('alphabeticalByName', 'alphabeticalByArtist') else 'newTrackAddedAt,desc'
+    try:
+        if album_type == 'random':                          # any page of the whole library; the last one may be short
+            first = _api(sub, 'GET', '/album/list', params={'page': 1, 'size': 1, 'sort': sort}, timeout=timeout)
+            page = random.randint(1, max(1, _num_int(first.get('total') if isinstance(first, dict) else 0) // sz))
+        data = _api(sub, 'GET', '/album/list', params={'page': page, 'size': sz, 'sort': sort}, timeout=timeout)
+        out = []
+        for a in _rows(data):
+            if not a.get('guid'):
+                continue
+            aid = str(a['guid'])
+            arts = a.get('artists') if isinstance(a.get('artists'), list) else []
+            art_name = ' / '.join(str(x.get('name') or '').strip() for x in arts if isinstance(x, dict) and x.get('name')) or '群星'
+            c1, c2 = _cover_urls(str(a.get('coverId') or ''))
+            yr = 0
+            rel = str(a.get('releaseDate') or '')
+            m_yr = re.match(r'^(\d{4})', rel)
+            if m_yr:
+                yr = int(m_yr.group(1))
+            out.append({
+                'id': aid,
+                'pl_id': f'fnmusic:album:{aid}',
+                'name': str(a.get('name') or '未知专辑').strip(),
+                'artist': art_name,
+                'song_count': _num_int(a.get('trackCount')),
+                'year': yr if yr > 0 else None,
+                'cover': c2 or c1,
+                'nas_source': 'fnmusic',
+            })
+        if album_type == 'random':
+            random.shuffle(out)
+        elif album_type == 'alphabeticalByArtist':          # the server cannot sort by artist: within this page only
+            out.sort(key=lambda x: x['artist'].lower())
+        return out, None
+    except Exception as e:
+        return [], _subsonic_helpers()._redact_err_text(e) or '获取专辑列表失败'
+
+
+def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> tuple[list[dict], str | None]:
+    ss = _subsonic_helpers()
+    pid = str(pl_id or '').strip()
+    for pref in ('fnmusic:', 'subsonic:'):
+        if pid.startswith(pref):
+            pid = pid[len(pref):]
+            break
+    name = str(sub.get('name') or '飞牛音乐').strip() or '飞牛音乐'
+    try:
+        if pid == 'starred':
+            data = _api(sub, 'GET', '/favorite-track/list', params={'page': 1, 'size': 500, 'sort': 'favoriteAt,desc'}, timeout=timeout)
+            tracks = _track_list(data, name)
+            for tr in tracks:
+                tr['starred'] = True
+            return tracks, None
+        if pid in ('newest', 'recent'):
+            data = _api(sub, 'GET', '/track/list', params={'page': 1, 'size': 120, 'sort': 'createdAt,desc'}, timeout=timeout)
+            return _track_list(data, name), None
+        if pid == 'random':
+            data = _api(sub, 'GET', '/track/list', params={'page': 1, 'size': 200}, timeout=timeout)
+            tracks = _track_list(data, name)
+            total = _num_int(data.get('total')) if isinstance(data, dict) else 0
+            if total > 200:
+                rand_page = random.randint(1, (total + 199) // 200)
+                if rand_page > 1:
+                    with contextlib.suppress(Exception):
+                        data2 = _api(sub, 'GET', '/track/list', params={'page': rand_page, 'size': 200}, timeout=timeout)
+                        sampled = _track_list(data2, name)
+                        tracks = sampled if len(sampled) >= 80 else sampled + tracks      # the last page may hold only a few
+            random.shuffle(tracks)
+            return tracks[:80], None
+        if pid.startswith('album:'):
+            aid = pid[len('album:'):]
+            if not ss._SONG_ID_RE.fullmatch(aid):
+                return [], '无效专辑 ID'
+            data = _api(sub, 'GET', '/track/album-detail/list', params={'albumGUID': aid, 'page': 1, 'size': 500, 'sort': 'trackNo,asc'}, timeout=timeout)
+            return _track_list(data, name), None
+        if pid.startswith('pl:'):
+            real_id = pid[len('pl:'):]
+            if not ss._SONG_ID_RE.fullmatch(real_id):
+                return [], '无效歌单 ID'
+            data = _api(sub, 'GET', '/track/playlist-detail/list', params={'playlistGUID': real_id, 'page': 1, 'size': 500, 'sort': 'trackAddedAt,asc'}, timeout=timeout)
+            return _track_list(data, name), None
+        return [], '未知歌单 ID'
+    except Exception as e:
+        return [], ss._redact_err_text(e) or '获取歌单曲目失败'
+
+
+def search_songs_checked(sub: dict, query: str, limit: int = 30, offset: int = 0, timeout: float = 5.0) -> tuple[list[dict], str | None]:
+    q = str(query or '').strip()
+    if not q:
+        return [], None
+    name = str(sub.get('name') or '飞牛音乐').strip() or '飞牛音乐'
+    try:
+        off = max(0, int(offset or 0))
+        lim = max(1, min(100, int(limit or 30)))
+        data = _api(sub, 'GET', '/search/track', params={'q': q, 'page': off // lim + 1, 'size': lim}, timeout=timeout)
+        return _track_list(data, name)[:lim], None
+    except Exception as e:
+        return [], _subsonic_helpers()._redact_err_text(e) or '搜索飞牛音乐失败'
+
+
+def _choose_lyrics(data) -> list[dict]:
+    """In the order of the official web page: the preferred one, then inside the song > .lrc file > typed in,
+    newest first; lyrics with times before plain text."""
+    ss = _subsonic_helpers()
+    rows = [r for r in _rows(data) if str(r.get('content') or '').strip()]
+    rows.sort(key=lambda r: (_LYRIC_RANK.get(r.get('source'), 0), _num_int(r.get('updatedAt')), _num_int(r.get('createdAt'))), reverse=True)
+    preferred = str(data.get('preferred') or '') if isinstance(data, dict) else ''
+    rows.sort(key=lambda r: not preferred or str(r.get('guid') or '') != preferred)
+    plain: list[dict] = []
+    for r in rows:
+        text = re.sub(r'\n*\[awlrc:[\s\S]*$', '', str(r['content']))
+        early = r.get('offset')
+        early = int(early) if isinstance(early, (int, float)) and not isinstance(early, bool) and abs(early) < 600000 else 0
+        tag = ss._LRC_OFFSET_RE.search(text) if early else None
+        if tag:                      # with an own offset set in 飞牛, its page counts the tag the other way round
+            text, early = text.replace(tag.group(0), '', 1), early - int(tag.group(1))
+        lines = ss.lyric_lines(text, early)
+        if lines and (not lines[0].get('unsynced') or (preferred and str(r.get('guid') or '') == preferred)):
+            return lines
+        plain = plain or lines
+    return plain
+
+
+def get_lyrics(sub: dict, song_id: str, timeout: float = 4.0) -> list[dict]:
+    sid = str(song_id or '').strip()
+    if not sid:
+        return []
+    try:
+        return _choose_lyrics(_api(sub, 'GET', '/lyric/list', params={'trackGUID': sid}, timeout=timeout))
+    except Exception:
+        return []
+
+
+def is_starred(sub: dict, song_id: str, timeout: float = 4.0) -> bool | None:
+    sid = str(song_id or '').strip()
+    if not sid:
+        return False
+    sig = _cfg_sig(sub)
+    now = time.monotonic()
+    with _STAR_LOCK:
+        hit = _STAR_CACHE.get(sig)
+        if hit and (now - hit[0]) < _STAR_CACHE_TTL:
+            return sid in hit[1]
+    try:
+        ids: set[str] = set()
+        for page in range(1, 9):
+            data = _api(sub, 'GET', '/favorite-track/list', params={'page': page, 'size': 500, 'sort': 'favoriteAt,desc'}, timeout=timeout)
+            rows = _rows(data)
+            ids.update(str(r['guid']) for r in rows if r.get('guid'))
+            if sid in ids or len(rows) < 500:
+                break
+        else:
+            return sid in ids
+        if sid in ids and len(rows) >= 500:
+            return True             # not the whole list: answer, but do not keep it
+        with _STAR_LOCK:
+            _cap_put(_STAR_CACHE, sig, (time.monotonic(), ids))
+        return sid in ids
+    except Exception:
+        return None
+
+
+def set_star(sub: dict, song_id: str, on: bool, timeout: float = 4.0) -> dict[str, object]:
+    sid = str(song_id or '').strip()
+    if not sid:
+        return {'ok': False, 'error': '无效歌曲 ID'}
+    try:
+        _api(
+            sub,
+            'POST',
+            '/favorite-track/create' if on else '/favorite-track/delete',
+            body={'trackGUID': sid},
+            timeout=timeout,
+        )
+        sig = _cfg_sig(sub)
+        with _STAR_LOCK:
+            ent = _STAR_CACHE.get(sig)
+            if ent:
+                if on:
+                    ent[1].add(sid)
+                else:
+                    ent[1].discard(sid)
+        return {'ok': True, 'liked': bool(on), 'message': '已收藏到飞牛音乐' if on else '已取消飞牛音乐收藏'}
+    except Exception as e:
+        return {'ok': False, 'error': _subsonic_helpers()._redact_err_text(e) or '收藏操作失败'}
+
+
+def _media_request(sub: dict, path: str, params: dict, token: str, extra: dict | None = None) -> urllib.request.Request:
+    ss = _subsonic_helpers()
+    norm_url, err = ss.validate_subsonic_url(str(sub.get('url') or ''), resolve_dns=False)
+    if err or not norm_url:
+        raise ValueError(err or '飞牛音乐服务器地址无效')
+    pathname = _API_PREFIX + path
+    url = f'{_base_url_of(norm_url)}{pathname}?{urllib.parse.urlencode(params, quote_via=urllib.parse.quote)}'
+    return urllib.request.Request(url, method='GET', headers={
+        'User-Agent': 'ThinkSmartView-FnMusic/1.0',
+        'Accept-Encoding': 'identity',
+        'Cookie': _cookie(token),
+        'authx': _sign_request('GET', pathname, params, ''),
+        **(extra or {}),
+    })
+
+
+def open_stream(sub: dict, song_id: str, byte_range: str = '', timeout: float = 20.0):
+    ss = _subsonic_helpers()
+    sid = str(song_id or '').strip()
+    if not sid:
+        raise ValueError('无效歌曲 ID')
+    extra = {'Range': byte_range} if byte_range and re.fullmatch(r'bytes=\d{1,20}-\d{0,20}', byte_range) else {}
+
+    def _do_open(tok: str):
+        resp = _open_checked(_media_request(sub, '/track/stream', {'guid': sid}, tok, extra), timeout=timeout)
+        ctype = (resp.headers.get('Content-Type') or '').split(';', 1)[0].strip().lower()
+        if resp.status not in (200, 206):
+            resp.close()
+            raise RuntimeError(f'飞牛音频流状态异常 ({resp.status})')
+        if ctype in ('application/json', 'text/json', 'text/html'):
+            raw_j = b''
+            with contextlib.suppress(Exception):
+                raw_j = resp.read(4096)
+            resp.close()
+            msg = _raise_if_token_expired_json(raw_j)
+            raise ss.SongError(msg or '飞牛音乐未返回可播放的音频流')
+        return resp
+
+    try:
+        return _with_token(sub, timeout, _do_open)
+    except _HttpStatus as e:
+        if e.code == 404:
+            raise ss.SongError('飞牛音乐里找不到这首歌了，请刷新曲库') from None
+        raise
+    except (OSError, http.client.HTTPException) as e:
+        raise RuntimeError(f'无法连接飞牛音乐：{ss.net_error_text(e)}') from None
+
+
+def _raise_if_token_expired_json(raw_j: bytes) -> str:
+    """An error in place of a song or picture: raise when the session has ended, else return its text."""
+    try:
+        j = json.loads(raw_j.decode('utf-8', 'replace'))
+    except (ValueError, UnicodeDecodeError):
+        return ''
+    if not isinstance(j, dict):
+        return ''
+    if _session_gone(j.get('code'), j.get('msg')):
+        raise PermissionError('飞牛音乐登录会话已过期')
+    if j.get('code') == 100005:
+        return '飞牛音乐里找不到这首歌了，请刷新曲库'
+    return _subsonic_helpers()._redact_err_text(str(j.get('msg') or '').strip())
+
+
+def _store_cover_cache(ckey: tuple[str, str, int], raw: bytes | None, ctype: str) -> None:
+    with _COVER_LOCK:
+        if raw is None:
+            while len(_COVER_CACHE) >= _COVER_CACHE_MAX:
+                oldest = min(_COVER_CACHE.items(), key=lambda kv: kv[1][0])[0]
+                _COVER_CACHE.pop(oldest, None)
+            _COVER_CACHE[ckey] = (time.monotonic(), None, '')
+            return
+        while len(_COVER_CACHE) >= _COVER_CACHE_MAX or sum(len(v[1]) for v in _COVER_CACHE.values() if v[1]) + len(raw) > _COVER_CACHE_BYTES:
+            if not _COVER_CACHE:
+                break
+            oldest = min(_COVER_CACHE.items(), key=lambda kv: kv[1][0])[0]
+            _COVER_CACHE.pop(oldest, None)
+        _COVER_CACHE[ckey] = (time.monotonic(), raw, ctype)
+
+
+def fetch_cover(sub: dict, cover_id: str, timeout: float = 5.0, size: int = 500) -> tuple[bytes, str] | None:
+    ss = _subsonic_helpers()
+    cid = str(cover_id or '').strip()
+    if not cid:
+        return None
+    size = max(64, min(1000, int(size or 500)))
+    ckey = (_cfg_sig(sub), cid, size)
+    now = time.monotonic()
+    with _COVER_LOCK:
+        hit = _COVER_CACHE.get(ckey)
+        if hit is not None:
+            if hit[1] is None:
+                if (now - hit[0]) < _NEGATIVE_COVER_TTL:
+                    return None
+            elif (now - hit[0]) < 1800:
+                return hit[1], hit[2]
+
+    def _do_fetch(tok: str):
+        with _open_checked(_media_request(sub, '/static/cover', {'coverId': cid, 'size': size}, tok), timeout=timeout) as resp:
+            ctype = (resp.headers.get('Content-Type') or 'image/jpeg').split(';', 1)[0].strip().lower()
+            if ctype in ('application/json', 'text/json'):
+                _raise_if_token_expired_json(resp.read(4096))
+                return None
+            if ctype == 'image/jpg':
+                ctype = 'image/jpeg'
+            return (ss._read_bounded(resp, _MAX_COVER_BYTES), ctype) if ctype in _RASTER_TYPES else None
+
+    try:
+        got = _with_token(sub, timeout, _do_fetch)
+    except _HttpStatus as e:
+        if 400 <= e.code < 500 and e.code not in (401, 403):
+            _store_cover_cache(ckey, None, '')
+        return None
+    except Exception:
+        return None
+    if not got or not got[0]:
+        _store_cover_cache(ckey, None, '')
+        return None
+    _store_cover_cache(ckey, *got)
+    return got

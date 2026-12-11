@@ -306,6 +306,7 @@ class AdminHandler:
                 web.post("/kiosk/media/progress", self.handle_kiosk_media_progress),
                 web.get("/kiosk/media/stream/{id}", self.handle_media_stream),
                 web.get("/kiosk/media/cover/{id}", self.handle_media_cover),
+                web.get("/kiosk/media/lyrics/{id}", self.handle_media_lyrics),
                 # 孩子和学习（core/agent/family.py，设计画布第 61 块）
                 web.get("/admin/api/kids", self.handle_kids),
                 web.post("/admin/api/kids", self.handle_kids_save),
@@ -2828,6 +2829,13 @@ class AdminHandler:
         try:
             if which == "local":
                 return self._json({"ok": True, **(await media.Local().ping())})
+            if which == "smb":       # SMB 共享（来自 fubin0478/thinksmart-view）：没填密码时用存下的
+                saved = media.load()["smb"]
+                sub = {"url": str(body.get("url") or saved["url"]), "user": str(body.get("user") if body.get("user") is not None else saved["user"]),
+                       "password": str(body.get("password") or saved["password"]), "name": str(body.get("name") or saved["name"])}
+                if not sub["url"]:
+                    return self._error("先填地址，比如 smb://NAS/music", 400)
+                return self._json({"ok": True, **(await media.Smb(sub).ping())})
             if which in media.SERVERS:
                 cls = media.SERVERS[which]
                 url = media._norm_url(body.get("url"), strip=("/emby",)) if body.get("url") else ""
@@ -2910,6 +2918,16 @@ class AdminHandler:
             return self._error(str(e), 404)
         except ValueError:
             return self._error("参数不对", 400)
+
+    async def handle_media_lyrics(self, request: web.Request):
+        """歌词 [{time 秒, text}]：Navidrome 的 OpenSubsonic 歌词、本机和 SMB 的同名 .lrc 或歌曲里带的（来自 fubin0478/thinksmart-view）。"""
+        self._media_access(request)
+        try:
+            key, rid = media.split_id(request.match_info["id"])
+            lines = await media.get(key).lyrics(rid)
+        except media.MediaError:
+            lines = []
+        return self._json({"ok": True, "lines": lines[:400]})
 
     async def handle_media_upload(self, request: web.Request):
         """?dir=<l. 开头的文件夹 id>&name=<文件名>，请求体就是文件（不走 multipart，边收边写，最大 2 GB）。"""

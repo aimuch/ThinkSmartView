@@ -136,6 +136,15 @@ def make_app(client: Client):
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         return web.json_response({'ok': True, 'screen_off': value})
 
+    async def media_lyrics(request):
+        """放着的歌的歌词（网关 /kiosk/media/lyrics，来自 fubin0478/thinksmart-view 的做法）：[{time 秒, text}]。"""
+        sid = request.match_info['id']
+        try:
+            data = await client._hub_http('/kiosk/media/lyrics/' + urllib.parse.quote(sid, safe=''))
+        except Exception:
+            data = {'ok': False, 'lines': []}
+        return web.json_response({'ok': True, 'lines': (data or {}).get('lines') or []})
+
     async def services_view(_request):
         """设置 → 系统 → 后台服务：每个服务开没开、占多少内存（services.py）。"""
         return web.json_response(await asyncio.get_running_loop().run_in_executor(None, services.view))
@@ -549,6 +558,7 @@ def make_app(client: Client):
     app.router.add_post('/api/screen-black', screen_black)
     app.router.add_post('/api/update/auto', auto_update_set)
     app.router.add_get('/api/services', services_view)
+    app.router.add_get('/api/media/lyrics/{id}', media_lyrics)
     app.router.add_get('/api/net-cfg', net_cfg)
     app.router.add_post('/api/net-cfg', net_cfg)
     app.router.add_get('/api/screen-light', screen_light)

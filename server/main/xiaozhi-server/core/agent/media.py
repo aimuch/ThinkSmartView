@@ -105,6 +105,7 @@ def _empty() -> dict:
             "emby": {"url": "", "user": "", "user_id": "", "token": "", "device": "", "key": False, "on": True},
             "fnvideos": {"url": "", "user": "", "user_id": "", "token": "", "device": "", "key": False, "on": True},
             "local": {"on": True},
+            "smb": {"url": "", "user": "", "password": "", "name": "SMB 共享", "on": True},
             "sections": [dict({k: v for k, v in p.items() if k != "words"}, refs=[]) for p in PRESETS]}
 
 
@@ -142,6 +143,12 @@ def load() -> dict:
         for k in ("on", "key"):
             if isinstance(got.get(k), bool) and k in d[src]:
                 d[src][k] = got[k]
+    sm = raw.get("smb") if isinstance(raw.get("smb"), dict) else {}
+    for k in ("url", "user", "password", "name"):
+        if isinstance(sm.get(k), str):
+            d["smb"][k] = sm[k]
+    if isinstance(sm.get("on"), bool):
+        d["smb"]["on"] = sm["on"]
     lo = raw.get("local") if isinstance(raw.get("local"), dict) else {}
     if isinstance(lo.get("on"), bool):
         d["local"]["on"] = lo["on"]
@@ -219,6 +226,25 @@ def apply(op: dict) -> dict:
                     raise MediaError("填上密码（改了用户名也要重新填）")
                 nv["url"], nv["user"] = url, user
             _index.pop("n", None)
+        elif kind == "smb":                                 # SMB 共享：smb://NAS/共享/子文件夹，访客可以不填账号
+            from core.agent import nasmusic  # noqa: F401
+            import thinksmart_smb_music as smbm
+            url = str(op.get("url") or "").strip()
+            if not url:
+                d["smb"] = {**_empty()["smb"], "on": d["smb"]["on"]}
+            else:
+                norm, err = smbm.validate_smb_url(url, resolve_dns=False)
+                if err:
+                    raise MediaError(err)
+                d["smb"]["url"] = norm or url
+                d["smb"]["user"] = str(op.get("user") or "").strip()[:64]
+                if op.get("password"):
+                    d["smb"]["password"] = str(op["password"])[:128]
+                elif not op.get("keep_password"):
+                    d["smb"]["password"] = ""
+                d["smb"]["name"] = str(op.get("name") or "").strip()[:16] or "SMB 共享"
+                smbm.clear_caches()
+            _index.pop("s", None)
         elif kind in tuple(f"{w}_saved" for w in SERVERS):       # apply_async 换好 token 以后
             which = kind.split("_")[0]
             d[which] = {**d[which], **{k: op[k] for k in ("url", "user", "user_id", "token", "device", "key") if k in op}}
@@ -229,7 +255,7 @@ def apply(op: dict) -> dict:
             _index.pop(SERVERS[which].key, None)
         elif kind == "toggle":
             which = op.get("source")
-            if which not in ("navidrome", "local", *SERVERS):
+            if which not in ("navidrome", "local", "smb", *SERVERS):
                 raise MediaError("没有这个来源")
             d[which]["on"] = bool(op.get("on"))
         elif kind in ("tag", "ref"):                         # 把一项加进 / 移出分区（tag 是 58 块的说法）
@@ -388,6 +414,7 @@ class Source:
     async def info(self, rid: str) -> dict: return {"direct": True}                         # 视频：能不能直接拖动
     async def stream(self, request: web.Request, rid: str) -> web.StreamResponse: raise NotImplementedError
     async def cover(self, request: web.Request, rid: str, size: int = 300) -> web.StreamResponse: raise NotImplementedError
+    async def lyrics(self, rid: str) -> list: return []                                     # [{time 秒, text}]，没有就空
 
 
 def _safe(e: Exception) -> str:
@@ -443,6 +470,25 @@ def _known(name) -> str:
 
 class Navidrome(Source):
     key, name = "n", "Navidrome"
+
+    async def lyrics(self, rid):
+        """OpenSubsonic 的 getLyricsBySongId（带时间的优先），不行再 getLyrics（来自 fubin0478/thinksmart-view 的做法）。"""
+        from core.agent import nasmusic  # noqa: F401  (sys.path)
+        import thinksmart_subsonic as ss
+        try:
+            r = await self.call("getLyricsBySongId", record=False, id=rid)
+            for item in ((r.get("lyricsList") or {}).get("structuredLyrics") or []):
+                lines = [{"time": round(float(ln.get("start") or 0) / 1000, 2), "text": str(ln.get("value") or "").strip()}
+                         for ln in item.get("line") or [] if str(ln.get("value") or "").strip()]
+                if lines and item.get("synced"):
+                    return sorted(lines, key=lambda x: x["time"])
+            for item in ((r.get("lyricsList") or {}).get("structuredLyrics") or []):
+                text = "\n".join(str(ln.get("value") or "") for ln in item.get("line") or [])
+                if text.strip():
+                    return ss.lyric_lines(text)
+        except MediaError:
+            pass
+        return []
 
     def __init__(self, url, user, salt, token, timeout=8.0):
         self.url, self.user, self.salt, self.token = url.rstrip("/"), user, salt, token
@@ -947,9 +993,17 @@ class Local(Source):
     async def cover(self, request, rid, size=300):
         p = self.path(rid)
         c = self._cover_of(p if p.is_dir() else p.parent)
+        if not c and p.is_file():
+            pic = await asyncio.to_thread(_embedded_cover, p, size)      # 歌曲文件里带的封面（FLAC、MP3、M4A）
+            if pic:
+                return web.Response(body=pic[0], content_type=pic[1], headers={"Cache-Control": "private, max-age=86400"})
         if not c:
             raise MediaError("没有封面")
         return web.FileResponse(c, headers={"Cache-Control": "private, max-age=86400"})
+
+    async def lyrics(self, rid):
+        p = self.path(rid)
+        return await asyncio.to_thread(_local_lyrics, p) if p.is_file() else []
 
     # ---- 后台管理
     def save_upload_path(self, dir_id: str, name: str) -> Path:
@@ -982,6 +1036,152 @@ class Local(Source):
             p.unlink()
         else:
             raise MediaError("没有这一项")
+
+
+def _embedded_cover(p: Path, size: int = 300):
+    """歌曲文件里带的封面：(图, 类型) 或 None（读法来自 fubin0478/thinksmart-view 的 thinksmart_smb_music）。"""
+    from core.agent import nasmusic  # noqa: F401
+    import thinksmart_smb_music as smbm
+    ext = p.suffix.lower()
+    try:
+        with open(p, "rb") as f:
+            found = (smbm._read_flac_picture_stream(f) if ext == ".flac" else smbm._read_id3_picture_stream(f) if ext == ".mp3"
+                     else smbm._read_mp4_picture(f) if ext == ".m4a" else None)
+        return smbm._fit_picture(found[0], found[1], size) or found if found else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _local_lyrics(p: Path) -> list:
+    """同名 .lrc，没有就读 FLAC / MP3 里带的歌词。"""
+    from core.agent import nasmusic  # noqa: F401
+    import thinksmart_smb_music as smbm
+    import thinksmart_subsonic as ss
+    for suf in (".lrc", ".LRC"):
+        c = p.with_suffix(suf)
+        if c.is_file() and c.stat().st_size <= 512 * 1024:
+            lines = ss.lyric_lines(smbm._decode_text(c.read_bytes()))
+            if lines:
+                return lines
+    try:
+        with open(p, "rb") as f:
+            text = smbm._read_flac_lyrics(f) if p.suffix.lower() == ".flac" else smbm._read_id3_lyrics(f) if p.suffix.lower() == ".mp3" else ""
+    except Exception:  # noqa: BLE001
+        text = ""
+    return ss.lyric_lines(text) if text else []
+
+
+class Smb(Source):
+    """NAS 的 SMB 共享文件夹直接当曲库（来自 fubin0478/thinksmart-view 的 thinksmart_smb_music：纯 Python，不用挂载；
+    后台扫一遍建好名单存在 data/smb_index，换歌不等扫描；读 .lrc 和歌曲里带的歌词、封面；能拖动）。"""
+    key, name = "s", "SMB 共享"
+
+    def __init__(self, sub: dict):
+        from core.agent import nasmusic  # noqa: F401
+        import thinksmart_smb_music as smbm
+        self.m = smbm
+        smbm.set_index_dir(os.path.join(get_project_dir(), "data", "smb_index"))
+        self.sub = {"url": sub["url"], "username": sub.get("user") or "", "password": sub.get("password") or "",
+                    "name": sub.get("name") or "SMB 共享", "protocol": "smb"}
+        self.name = self.sub["name"]
+
+    @staticmethod
+    def _cid(url: str) -> str:
+        m = re.search(r"/cover/([\w\-]+)", url or "")
+        return m.group(1) if m else ""
+
+    def _t(self, x: dict) -> dict:
+        return _track("s", x["subsonic_id"], x.get("title"), x.get("artist"), x.get("album"), x.get("duration") or 0,
+                      self._cid(x.get("cover") or ""))
+
+    def _folder(self, f: dict) -> dict:
+        fid = str(f.get("id") or "")
+        return {"id": f"s.{fid}", "type": "album", "name": f.get("name") or "", "sub": f"{f.get('song_count') or 0} 首",
+                "cover": f"s.{self._cid(f.get('cover') or '')}" if self._cid(f.get("cover") or "") else ""}
+
+    async def ping(self):
+        r = await asyncio.to_thread(self.m.ping, self.sub)
+        if not r.get("ok"):
+            raise MediaError(str(r.get("error") or "连不上"))
+        return {"ok": True, "version": "", "server": self.name, "libraries": [str(r.get("note") or r.get("summary") or "")]}
+
+    async def search(self, q, n=20):
+        songs, err = await asyncio.to_thread(self.m.search_songs_checked, self.sub, q, n)
+        if err and not songs:
+            raise MediaError(err)
+        return {"songs": [self._t(x) for x in songs], "albums": [], "artists": []}
+
+    async def index(self):
+        def run():
+            lib = self.m._library(self.sub, wait=4.0)
+            name = self.m._server_name(self.sub)
+            return [self._t(self.m._public_track(t, name)) for t in (lib.idx.tracks if lib.idx else [])[:INDEX_MAX]]
+        return await asyncio.to_thread(run)
+
+    async def albums(self, offset=0, size=60):
+        items, err = await asyncio.to_thread(self.m.get_albums, self.sub, "alphabeticalByName", size, offset)
+        if err and not items:
+            raise MediaError(err)
+        return [self._folder(f) for f in items]
+
+    async def playlists(self):
+        return []
+
+    async def folders(self):
+        return await self.albums(0, 100)
+
+    async def open(self, typ, rid):
+        if typ == "item":
+            songs, _ = await asyncio.to_thread(self.m.get_playlist_tracks_checked, self.sub, "newest")
+            return {"name": "", "items": [], "songs": [self._t(x) for x in songs if x["subsonic_id"] == rid]}
+        if not rid:
+            return {"name": self.name, "items": await self.albums(0, 100), "songs": []}
+        songs, err = await asyncio.to_thread(self.m.get_playlist_tracks_checked, self.sub, f"pl:{rid}")
+        if err and not songs:
+            raise MediaError(err)
+        return {"name": songs[0].get("album") if songs else "", "items": [], "songs": [self._t(x) for x in songs]}
+
+    async def songs(self, typ, rid, limit=300):
+        return (await self.open(typ, rid))["songs"][:limit]
+
+    async def random(self, n=30):
+        songs, _ = await asyncio.to_thread(self.m.get_playlist_tracks_checked, self.sub, "random")
+        return [self._t(x) for x in songs[:n]]
+
+    async def stream(self, request, rid):
+        try:
+            r = await asyncio.to_thread(self.m.open_stream, self.sub, rid, request.headers.get("Range", ""))
+        except Exception as e:  # noqa: BLE001
+            raise MediaError(str(e)[:120])
+        out = web.StreamResponse(status=r.status, headers={k: v for k, v in r.headers.items()})
+        out.headers["Cache-Control"] = "no-store"
+        try:
+            await out.prepare(request)
+            while True:
+                chunk = await asyncio.to_thread(r.read, 256 * 1024)
+                if not chunk:
+                    break
+                await out.write(chunk)
+            await out.write_eof()
+        except (ConnectionResetError, RuntimeError):
+            pass
+        finally:
+            await asyncio.to_thread(r.close)
+        return out
+
+    async def cover(self, request, rid, size=300):
+        pic = await asyncio.to_thread(self.m.fetch_cover, self.sub, rid, 5.0, size)
+        if not pic:
+            raise MediaError("没有封面")
+        return web.Response(body=pic[0], content_type=pic[1], headers={"Cache-Control": "private, max-age=86400"})
+
+    async def lyrics(self, rid):
+        return await asyncio.to_thread(self.m.get_lyrics, self.sub, rid)
+
+
+def smb(d: dict = None):
+    sm = (d or load())["smb"]
+    return Smb(sm) if sm.get("url") else None
 
 
 # ---------------------------------------------------------------- 用哪个来源
@@ -1020,6 +1220,9 @@ def sources(d: dict = None) -> list:
         jf = jellyfin(d, which)
         if jf and d[which]["on"]:
             out.append(jf)
+    sm = smb(d)
+    if sm and d["smb"]["on"]:
+        out.append(sm)
     if d["local"]["on"]:
         lo = Local()
         if lo.root.is_dir() and any(lo._files(lo.root)[:1]):
@@ -1043,11 +1246,16 @@ def get(key: str, d: dict = None) -> Source:
             return src
     if key == "l":
         return Local()
+    if key == "s":
+        src = smb(d)
+        if not src:
+            raise MediaError("还没在后台填 SMB 共享的地址")
+        return src
     raise MediaError("没有这个来源")
 
 
 def split_id(sid: str) -> tuple:
-    m = re.fullmatch(r"([njefl])\.([\w\-=./]{0,400})", str(sid or ""))
+    m = re.fullmatch(r"([njefls])\.([\w\-=./]{0,400})", str(sid or ""))
     if not m:
         raise MediaError("没有这一项")
     return m.group(1), m.group(2)
@@ -1325,6 +1533,8 @@ def view() -> dict:
         **{w: {"url": d[w]["url"], "user": d[w]["user"], "has_password": bool(d[w]["token"]), "key": d[w]["key"], "on": d[w]["on"],
                "status": services.status(w)} for w in SERVERS},
         "local": {"on": d["local"]["on"], "count": _local_count(), "dir": str(Local().root), "host": _host_ip()},
+        "smb": {"url": d["smb"]["url"], "user": d["smb"]["user"], "name": d["smb"]["name"], "has_password": bool(d["smb"]["password"]),
+                "on": d["smb"]["on"]},
         "sections": [dict(s, words=words_of(s)[1:], progress=[p for p in prog if p["section"] == s["id"]][:6]) for s in d["sections"]],
         "plays": PLAYS,
         "ready": bool(sources(d)),

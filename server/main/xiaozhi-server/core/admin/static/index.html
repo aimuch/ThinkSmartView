@@ -3456,10 +3456,10 @@ async function renderMedia(root) {
   const ms = (v) => (v == null ? "" : v < 1000 ? `${v} 毫秒` : `${(v / 1000).toFixed(1)} 秒`);
   const dur = (s) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
   const TYPE_NAME = { folder: "文件夹", playlist: "歌单", album: "专辑", artist: "歌手", item: "单个" };
-  const SRC = { n: ["navidrome", "Navidrome", "音频"], j: ["jellyfin", "Jellyfin", "视频和音频"], e: ["emby", "Emby", "视频和音频"], f: ["fnvideos", "飞牛影视", "视频"], l: ["local", "网关本机文件夹", "音频和视频"] };
+  const SRC = { n: ["navidrome", "Navidrome", "音频"], j: ["jellyfin", "Jellyfin", "视频和音频"], e: ["emby", "Emby", "视频和音频"], f: ["fnvideos", "飞牛影视", "视频"], s: ["smb", "SMB 共享", "音频"], l: ["local", "网关本机文件夹", "音频和视频"] };
   const nav = { src: null, tab: "folders", q: "", stack: [], data: null, loading: false, playing: "", video: null };
   const tested = {}, open = {};
-  const ready = () => ["n", "j", "e", "f", "l"].filter((k) => k === "l" ? d.local.on : d[SRC[k][0]].url && d[SRC[k][0]].has_password);
+  const ready = () => ["n", "j", "e", "f", "s", "l"].filter((k) => k === "l" ? d.local.on : k === "s" ? !!(d.smb && d.smb.url && d.smb.on) : d[SRC[k][0]].url && d[SRC[k][0]].has_password);
   if (!nav.src) nav.src = ready()[0] || "l";
   const kidName = (s) => (s.kid ? "儿童" : "大人");
   const inSec = (id) => d.sections.filter((s) => s.refs.some((r) => r.id === id));
@@ -3485,6 +3485,21 @@ async function renderMedia(root) {
         <span class="md-btns"><button class="btn" data-test-src="${which}">测试</button><button class="btn primary" data-save-src="${which}">保存</button></span></div>
       <p class="muted small" style="margin:6px 0 0">${fn ? "用登录飞牛 NAS 的账号（影视里要能看到这些视频）。" : ""}${jf ? `密码只用来换 ${name} 的登录令牌，网关存令牌不存密码；也可以填 API Key。H.264、不高于 720p 的视频直接放，别的让 ${name} 转成 720p 再发给设备。`
         : "密码只用来算 Subsonic 的 token（md5(密码 + 随机 salt)），网关存 token 不存密码。"}改了用户名要重新填。</p>` : ""}</div>`;
+  }
+  // NAS 的 SMB 共享文件夹直接当曲库（来自 fubin0478/thinksmart-view）：不用装 Navidrome，读歌曲里带的封面和歌词、旁边的 .lrc
+  function smbCard() {
+    const x = d.smb || {}, t = tested.smb, form = open.smb || !x.url;
+    const st = t ? (t.ok ? `<span class="sv-st ok">能用 · ${esc((t.libraries || []).join("、") || t.server || "")}</span>` : `<span class="sv-st bad">${esc(t.error || "没连上")}</span>`)
+      : x.url ? "" : '<span class="sv-st">还没填</span>';
+    return `<div class="md-src"><div class="sv-head">${rowIco("music", t ? (t.ok ? "ok" : "bad") : x.url ? "ok" : "none")}<b>SMB 共享文件夹</b><span class="muted small">NAS 上放歌的共享文件夹，不用装别的</span>
+        <span class="sv-acts">${x.url ? `<button class="btn sm" data-open-form="smb">${form ? "收起" : "改"}</button><label class="switch" style="margin:0"><input type="checkbox" data-src-on="smb" ${x.on ? "checked" : ""}></label>` : ""}</span></div>
+      <div class="md-line">${x.url ? `<span class="mono">${esc(x.url)}</span> · ${esc(x.user || "访客")} · 叫「${esc(x.name || "SMB 共享")}」` : ""}${st}</div>
+      ${form ? `<div class="mu-form" data-form="smb"><label>地址<input class="in mono" data-f="url" value="${esc(x.url || "")}" placeholder="smb://10.10.10.88/music" autocomplete="off"></label>
+        <label>用户名<input class="in" data-f="user" value="${esc(x.user || "")}" placeholder="访客可以不填" autocomplete="off"></label>
+        <label>密码<input class="in" data-f="password" type="password" autocomplete="new-password" placeholder="${x.has_password ? "已存（不显示），要改再填" : "访客可以不填"}"></label>
+        <label>叫它<input class="in" data-f="name" value="${esc(x.name || "SMB 共享")}" maxlength="16"></label>
+        <span class="md-btns"><button class="btn" data-test-src="smb">测试</button><button class="btn primary" data-save-smb="1">保存</button></span></div>
+      <p class="muted small" style="margin:6px 0 0">第一次会在后台把歌扫一遍（几千首要一两分钟），名单存在网关上，以后换歌不用等。子文件夹当专辑；文件夹里的 cover.jpg、歌曲里带的封面都认；歌词认同名 .lrc 和 FLAC/MP3 里带的。密码存在网关的 data/media.json（只有网关能读）。</p>` : ""}</div>`;
   }
   function sectionCard(s) {
     const prog = (s.progress || []).slice(0, 3).map((p) => `${esc(p.who)}：第 ${p.index + 1 + (p.done ? 1 : 0)} 个${p.done ? "" : p.at ? ` · ${dur(Math.round(p.at))}` : ""}`).join("　");
@@ -3541,7 +3556,7 @@ async function renderMedia(root) {
     const r = ready();
     root.innerHTML = `
     <div class="page-head"><div><h1>媒体</h1><p class="sub">设备上说「放儿歌」「放英语第三课」「看红烧肉的视频」「下一首」时放这里的。只接自己家里的：NAS 上的 Navidrome、飞牛影视、Jellyfin、Emby，或者网关本机的文件夹；用哪几个就填哪几个。</p></div></div>
-    <div class="md-srcs" data-tab="src" data-noico>${srcCard("navidrome")}${srcCard("fnvideos")}${srcCard("jellyfin")}${srcCard("emby")}
+    <div class="md-srcs" data-tab="src" data-noico>${srcCard("navidrome")}${srcCard("fnvideos")}${srcCard("jellyfin")}${srcCard("emby")}${smbCard()}
       <div class="md-src"><div class="sv-head">${rowIco("folder", d.local.on && d.local.count ? "ok" : "none")}<b>网关本机文件夹</b><span class="muted small">没有 NAS 时用</span>
         <span class="sv-acts"><label class="switch" style="margin:0" title="${d.local.on ? "不用它" : "用它"}"><input type="checkbox" data-src-on="local" ${d.local.on ? "checked" : ""}></label></span></div>
         <div class="md-line">${d.local.count} 个 · 网关那台机器${d.local.host ? `（${esc(d.local.host)}）` : ""}上的 <span class="mono">${esc(d.local.dir)}</span></div><p class="muted small" style="margin:6px 0 0">在下面「浏览」切到「本机」上传，音频视频都行。</p></div></div>
@@ -3587,6 +3602,14 @@ async function renderMedia(root) {
         open[which] = false; draw();
         const k = { jellyfin: "j", emby: "e", fnvideos: "f" }[which] || "n";
         if (ready().includes(k)) { nav.src = k; nav.tab = "folders"; nav.stack = []; load(); }
+      }
+    })));
+    root.querySelectorAll("[data-save-smb]").forEach((b) => (b.onclick = () => busy(b, async () => {
+      const f = form("smb");
+      delete tested.smb;
+      if (await save({ op: "smb", ...f, keep_password: !f.password && !!(d.smb && d.smb.has_password) }, "保存好了，正在后台扫歌")) {
+        open.smb = false; draw();
+        if (ready().includes("s")) { nav.src = "s"; nav.tab = "folders"; nav.stack = []; load(); }
       }
     })));
     root.querySelectorAll("[data-src-on]").forEach((i) => (i.onchange = () => save({ op: "toggle", source: i.dataset.srcOn, on: i.checked })));
