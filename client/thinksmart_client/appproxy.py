@@ -13,8 +13,8 @@ from aiohttp import ClientSession, ClientTimeout, web
 
 log = logging.getLogger(__name__)
 
-APPS = {'rack': 8091, 'hub': 8092}
-HOME = {'rack': '/kiosk', 'hub': '/#/'}     # what each page opens on: rack-screen's /kiosk is its screen picture drawn for this window
+APPS = {'rack': 8091, 'hub': 8092, 'tutor': 8093}   # tutor: AI 讲题（网关上跑，来自 fubin0478/thinksmart-view）
+HOME = {'rack': '/kiosk', 'hub': '/#/', 'tutor': '/'}     # what each page opens on: rack-screen's /kiosk is its screen picture drawn for this window
 HOP = {'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailers', 'transfer-encoding',
        'upgrade', 'host', 'content-length'}
 
@@ -83,6 +83,12 @@ class AppProxy:
 
     def handler(self, app):
         async def handle(request):
+            if app == 'tutor' and request.path == '/api/tutor/orient':
+                # AI 讲题按「重力感应」决定横竖排版（上游的屏幕总是横的）：这里按展示屏的方向答，竖放的设备给竖版（框在页面上转回来）
+                from . import rotation
+                portrait = rotation.current() in ('normal', '180')
+                return web.json_response({'ok': True, 'sensor': True, 'x': 0 if portrait else 1000, 'y': -1000 if portrait else 0, 'z': 0},
+                                         headers={'Cache-Control': 'no-store'})
             target = f'{self.hub_http}/kiosk/proxy/{app}{request.path}' + (f'?{request.query_string}' if request.query_string else '')
             headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP}
             headers['X-Device-Id'] = self.device_id

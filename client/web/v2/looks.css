@@ -1193,3 +1193,5 @@ body:has(.door-view:not([hidden])) .toast { z-index: 80; }   /* 门口画面上�
 .svc-bar i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; }
 .svc-mem { font-size: 17px; text-align: right; font-variant-numeric: tabular-nums; color: var(--ink2); }
 @media (orientation: portrait) { .svc-row { grid-template-columns: minmax(0, 1fr) 120px 72px; } }
+.tutor-ov.port iframe { width: 100vh; height: 100vw; transform-origin: 0 0; transform: translateY(100vh) rotate(-90deg); }
+.d-two .d-focus small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

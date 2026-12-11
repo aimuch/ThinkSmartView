@@ -307,6 +307,11 @@ class AdminHandler:
                 web.get("/kiosk/media/stream/{id}", self.handle_media_stream),
                 web.get("/kiosk/media/cover/{id}", self.handle_media_cover),
                 web.get("/kiosk/media/lyrics/{id}", self.handle_media_lyrics),
+                # AI 讲题（tutor/，来自 fubin0478/thinksmart-view）：设备经隧道打开；手机经局域网 /tutor/ 传作业
+                web.post("/kiosk/vision", self.handle_kiosk_vision),
+                web.route("*", r"/kiosk/proxy/tutor/{tail:.*}", self.handle_kiosk_tutor),
+                web.get("/tutor", self.handle_tutor_phone_redirect),
+                web.route("*", r"/tutor/{tail:.*}", self.handle_tutor_phone),
                 # 孩子和学习（core/agent/family.py，设计画布第 61 块）
                 web.get("/admin/api/kids", self.handle_kids),
                 web.post("/admin/api/kids", self.handle_kids_save),
@@ -2918,6 +2923,94 @@ class AdminHandler:
             return self._error(str(e), 404)
         except ValueError:
             return self._error("参数不对", 400)
+
+    async def handle_kiosk_vision(self, request: web.Request):
+        """{prompt, images: [base64 JPEG/PNG], max_tokens}：交给后台选好的看图模型（AI 讲题看作业用）。只给本机。"""
+        if not self._from_this_machine(request):
+            return self._error("仅限本机", 403)
+        import base64
+        body = await self._read_json(request)
+        try:
+            images = [base64.b64decode(str(x).split(",", 1)[-1]) for x in (body.get("images") or [])[:4]]
+        except ValueError:
+            return self._error("图片不对", 400)
+        if not images:
+            return self._error("没有图片", 400)
+        merged = await self._blocking(self._merged)
+        try:
+            text = await self._blocking(photo_ask.ask_vision_images, merged, str(body.get("prompt") or "")[:8000], images,
+                                        None, "tutor", int(body.get("max_tokens") or 1200))
+        except photo_ask.PhotoError as e:
+            return self._json({"ok": False, "error": str(e)})
+        return self._json({"ok": True, "text": text})
+
+    async def _tutor_forward(self, request: web.Request, path: str, headers: dict):
+        """转给网关上的讲题服务（core/agent/tutor_host.py 按需启动），请求和回答都边收边转。"""
+        from aiohttp import ClientSession, ClientTimeout
+        from core.agent import tutor_host
+        if not await tutor_host.ensure(self._photo_url("x").rsplit("/photo/", 1)[0] + "/tutor/"):
+            return self._error("讲题服务没起来（看网关 data/tutor/tutor.log）", 502)
+        drop = {"host", "connection", "keep-alive", "transfer-encoding", "content-length", "cookie", "authorization", "origin",
+                "referer", "x-forwarded-for", "forwarded", "upgrade", "te"}
+        fwd = {k: v for k, v in request.headers.items() if k.lower() not in drop}
+        fwd.update({k: v for k, v in headers.items() if v})
+        body = None
+        if request.can_read_body:       # 不用 request.read()：它有 1 MB 的上限，作业照片比这大
+            buf = bytearray()
+            async for chunk in request.content.iter_chunked(65536):
+                buf.extend(chunk)
+                if len(buf) > 12 * 1024 * 1024:
+                    return self._error("太大了", 413)
+            body = bytes(buf)
+        url = tutor_host.url() + path + (("?" + request.query_string) if request.query_string else "")
+        sess = getattr(self, "_tutor_sess", None)
+        if sess is None or sess.closed:
+            sess = self._tutor_sess = ClientSession(auto_decompress=False, timeout=ClientTimeout(total=None, connect=5))
+        try:
+            up = await sess.request(request.method, url, headers=fwd, data=body, allow_redirects=False)
+        except Exception as e:  # noqa: BLE001
+            return self._error(f"连不上讲题服务：{type(e).__name__}", 502)
+        out = web.StreamResponse(status=up.status, reason=up.reason)
+        for k, v in up.headers.items():
+            if k.lower() not in {"connection", "keep-alive", "transfer-encoding", "content-length", "x-frame-options",
+                                 "content-security-policy", "set-cookie"}:
+                out.headers.add(k, v)
+        try:
+            await out.prepare(request)
+            async for chunk in up.content.iter_any():
+                tutor_host.touch()
+                await out.write(chunk)
+            await out.write_eof()
+        except (ConnectionResetError, RuntimeError):
+            pass
+        finally:
+            up.release()
+        return out
+
+    async def handle_kiosk_tutor(self, request: web.Request):
+        """设备「AI 讲题」页（设备本机小代理 127.0.0.1:8093 → 隧道 → 这里）。只给经隧道来的设备。"""
+        if not self._from_this_machine(request):
+            return self._error("仅限本机", 403)
+        return await self._tutor_forward(request, "/" + request.match_info.get("tail", ""), {})
+
+    async def handle_tutor_phone_redirect(self, request: web.Request):
+        raise web.HTTPFound("/tutor/" + (("?" + request.query_string) if request.query_string else ""))
+
+    TUTOR_PHONE = {"": "/api/tutor/mobile_asset/mobile.html", "manifest.json": "/api/tutor/mobile_asset/manifest.json",
+                   "favicon.svg": "/api/tutor/mobile_asset/favicon.svg", "apple-touch-icon.png": "/api/tutor/mobile_asset/apple-touch-icon.png",
+                   "api/mobile/state": "/api/tutor/mobile/state", "api/mobile/page.jpg": "/api/tutor/mobile/page.jpg"}
+
+    async def handle_tutor_phone(self, request: web.Request):
+        """家人手机扫讲题页的二维码打开的页面（局域网）：只放这几条，和上游的对讲服务一样（X-TS-Internal 由这里加）。"""
+        tail = request.match_info.get("tail", "")
+        if request.method == "GET" and tail in self.TUTOR_PHONE:
+            path = self.TUTOR_PHONE[tail]
+        elif request.method == "POST" and tail == "api/mobile/upload" and request.headers.get("X-Tutor-Mobile") == "1":
+            path = "/api/tutor/mobile/upload"
+        else:
+            raise web.HTTPNotFound()
+        host = request.headers.get("Host", "")
+        return await self._tutor_forward(request, path, {"X-TS-Internal": "1", "X-Tutor-Entry-Base": f"http://{host}" if host else ""})
 
     async def handle_media_lyrics(self, request: web.Request):
         """歌词 [{time 秒, text}]：Navidrome 的 OpenSubsonic 歌词、本机和 SMB 的同名 .lrc 或歌曲里带的（来自 fubin0478/thinksmart-view）。"""

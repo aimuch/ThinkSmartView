@@ -223,7 +223,7 @@ PAGES = [  # 设备「打开页面」能去的地方（和客户端 PAGES 一致
     ("settings.net", "设置 · 网络"), ("settings.system", "设置 · 系统"), ("settings.alarms", "设置 · 闹钟和作息"),
     ("settings.family", "设置 · 家人"), ("settings.voice", "设置 · 语音"), ("album", "待机页 · 家庭相册"),
     ("tools", "工具箱"), ("tools.calc", "工具箱 · 科学计算"), ("tools.dict", "工具箱 · 英语词典"), ("tools.sched", "工具箱 · 课程表"),
-    ("tools.fx", "工具箱 · 汇率换算"), ("tools.worldclock", "工具箱 · 世界时钟"), ("tools.meds", "工具箱 · 吃药提醒"), ("tools.cd", "工具箱 · 倒数日"),
+    ("tools.fx", "工具箱 · 汇率换算"), ("tools.worldclock", "工具箱 · 世界时钟"), ("tools.meds", "工具箱 · 吃药提醒"), ("tools.cd", "工具箱 · 倒数日"), ("tutor", "AI 讲题"),
     ("close", "关掉当前页面"),
 ]
 # 工具箱几页的叫法（来自 fubin0478/thinksmart-view 的工具箱）
@@ -250,6 +250,9 @@ def _builtin(t: str, now: datetime.datetime, raw: str = ""):
     # ---- 设备自己的状态（设备工具，读本机的 CPU、温度、内存）
     if re.fullmatch(r"(?:设备|机器|你)?(?:的)?(?:温度|CPU|内存|性能)(?:多少|怎么样|高不高|够不够)?|(?:设备|机器)状态(?:怎么样)?", t):
         return Plan("weather", "tool", "", tool="self.device.performance", args={})
+    # ---- AI 讲题（网关上跑的讲题服务，来自 fubin0478/thinksmart-view）
+    if re.fullmatch(r"(?:帮我)?(?:打开|开一下|去)?(?:AI|ai)?(?:讲题|讲作业|作业讲解|听写|错题本|默写单词)(?:页面?)?", t):
+        return Plan("tools", "tool", "好的", tool="self.screen.open_page", args={"page": "tutor"})
     # ---- 工具箱：打开世界时钟、计算器、英语词典、课程表、汇率换算
     for tab, words in TOOL_WORDS:
         if re.fullmatch(rf"(?:帮我)?(?:打开|看看|看一下|开一下|去)?(?:一下)?(?:{words})(?:页面?)?", t):

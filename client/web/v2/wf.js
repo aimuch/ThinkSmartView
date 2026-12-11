@@ -604,11 +604,29 @@ window.addEventListener('message', e => {
   if (d.tools && d.cmd === 'touch' && e.source === $('toolsFrame').contentWindow) sb.last = Date.now();   // 在工具箱里点着：待机页别盖上来
 });
 $('tryTools').addEventListener('click', () => openTools(true));
+/* AI 讲题：竖放的设备上框是横的、转 -90°，讲题页自己按竖版再转回来（上游的屏幕总是横的，它就是这样排竖版的） */
+function openTutor(on) {
+  const ov = $('tutorOv'), fr = $('tutorFrame');
+  if (!on) { if (!ov.hidden) { ov.hidden = true; fr.removeAttribute('src'); } return; }
+  ov.classList.toggle('port', innerHeight > innerWidth);
+  if (!fr.getAttribute('src')) fr.src = 'http://127.0.0.1:8093/';
+  ov.hidden = false;
+}
+window.openTutor = openTutor;
+window.addEventListener('message', e => {
+  const d = e.data || {};
+  if (e.source !== $('tutorFrame').contentWindow) return;
+  if (d.ts === 'sub' && d.cmd === 'close') openTutor(false);
+  if (d.ts === 'touch' || (d.ts === 'sub' && d.cmd === 'saverHold')) sb.last = Date.now();
+});
+$('tryTutor').addEventListener('click', () => openTutor(true));
+$('dTutorBtn').addEventListener('click', () => openTutor(true));
 $('dToolsBtn').addEventListener('click', () => openTools(true));
 
 /* ---------------- 打开页面（语音、口令，设计画布第 53 块） ---------------- */
 function closeAll() {
   openTools(false);
+  openTutor(false);
   document.querySelectorAll('.sheet.on').forEach(el => el.classList.remove('on'));
   $('settings').classList.remove('on');
   if (window.openWork) window.openWork(false);
@@ -622,6 +640,7 @@ handlers.open_page = ({ page }) => {
   if (main === 'work' && window.openWork) window.openWork(true, sub);   // 「打开机柜」「看看仓库同步」：直接到那一页（设计画布第 71 块）
   else if (main === 'weather') window.openWeather(true);
   else if (main === 'tools') openTools(true, sub);
+  else if (main === 'tutor') openTutor(true);
   else if (main === 'focus') openFocus(true);
   else if (main === 'study') openStudyDay(true);
   else if (main === 'smart' && window.miApi) window.miApi.openHome(true);
