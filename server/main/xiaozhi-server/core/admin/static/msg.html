@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="留言">
+<meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#070b18" media="(prefers-color-scheme: dark)">
+<title>小麦 · 给屏幕留言</title>
+<!-- 手机给屏幕留言（core/agent/msg_board.py；想法来自 fubin0478/thinksmart-view 的留言板）：写字或按住录一段，发到这台小麦的首页 -->
+<style>
+  :root { --bg: #f4f6fb; --ink: #141a2e; --ink2: #4b5470; --ink3: #6b7593; --line: #d7dcea; --card: #fff; --card2: #eef1f8; --accent: #4b6bff; --on-accent: #fff; --ok: #16a34a; --bad: #dc2626; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #070b18; --ink: #f2f5ff; --ink2: #b6c0e2; --ink3: #8a94bb; --line: #ffffff26; --card: #ffffff12; --card2: #ffffff1c; --accent: #6c8cff; --ok: #4ade80; --bad: #f87171; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); font: 17px/1.5 -apple-system, "PingFang SC", "Noto Sans SC", sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 14px max(24px, env(safe-area-inset-bottom)); }
+  main { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  h1 { margin: 0; font-size: 24px; } .sub { margin: 2px 0 0; font-size: 14px; color: var(--ink3); }
+  .who { display: flex; flex-wrap: wrap; gap: 8px; }
+  .who button, .who input { height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--line); background: var(--card); color: var(--ink2); font: inherit; font-size: 15px; }
+  .who input { width: 110px; }
+  .who button.on { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
+  textarea { width: 100%; min-height: 110px; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; resize: vertical; }
+  .row { display: flex; gap: 10px; }
+  .btn { flex: 1; height: 52px; border-radius: 16px; border: 0; font: inherit; font-weight: 600; font-size: 17px; background: var(--card2); color: var(--ink); touch-action: none; user-select: none; -webkit-user-select: none; }
+  .btn.pri { background: var(--accent); color: var(--on-accent); }
+  .btn.rec { background: var(--bad); color: #fff; }
+  .note { font-size: 13px; color: var(--ink3); margin: -4px 0 0; }
+  .list { display: flex; flex-direction: column; gap: 8px; }
+  .it { padding: 11px 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+  .it .tx { font-size: 16px; overflow-wrap: anywhere; } .it .meta { font-size: 12.5px; color: var(--ink3); display: flex; justify-content: space-between; gap: 8px; }
+  .seen { color: var(--ok); }
+  .msg { min-height: 20px; font-size: 14px; color: var(--ink2); text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1 id="title">给小麦留言</h1><p class="sub">写好或者按住录一段，发到家里屏幕的首页；家人点「知道了」后这里显示「看过了」</p></header>
+  <div class="who" id="who"></div>
+  <textarea id="text" maxlength="300" placeholder="比如：晚饭在锅里，热一下再吃"></textarea>
+  <div class="row"><button class="btn" id="rec" type="button">按住说话</button><button class="btn pri" id="send" type="button">发送</button></div>
+  <p class="note" id="recNote"></p>
+  <div class="msg" id="msg"></div>
+  <div class="list" id="list"></div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const base = location.pathname.replace(/\/$/, '');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const WHO = ['爸爸', '妈妈', '爷爷', '奶奶', '大宝', '二宝'];
+let who = localStorage.getItem('msg.who') || '';
+function drawWho() {
+  const custom = who && !WHO.includes(who) ? who : '';
+  $('who').innerHTML = WHO.map(w => `<button data-who="${w}" class="${w === who ? 'on' : ''}">${w}</button>`).join('') +
+    `<input id="whoIn" maxlength="8" placeholder="我是…" value="${esc(custom)}">`;
+}
+$('who').addEventListener('click', e => { const b = e.target.closest('[data-who]'); if (b) { who = b.dataset.who; localStorage.setItem('msg.who', who); drawWho(); } });
+$('who').addEventListener('input', e => { if (e.target.id === 'whoIn') { who = e.target.value.trim(); localStorage.setItem('msg.who', who); [...document.querySelectorAll('[data-who]')].forEach(b => b.classList.remove('on')); } });
+drawWho();
+const when = t => { const d = new Date(t * 1000), n = new Date(); return (d.toDateString() === n.toDateString() ? '今天 ' : `${d.getMonth() + 1}月${d.getDate()}日 `) + d.toTimeString().slice(0, 5); };
+async function load() {
+  try {
+    const d = await (await fetch(base + '/data', { cache: 'no-store' })).json();
+    $('title').textContent = `给「${d.device}」留言`;
+    $('list').innerHTML = (d.items || []).map(x => `<div class="it"><div class="tx">${x.audio ? `🎤 ${x.seconds} 秒语音${x.transcript ? '：' + esc(x.transcript) : ''}` : esc(x.text)}</div>
+      <div class="meta"><span>${esc(x.from)} · ${when(x.at)}</span><span class="${x.seen ? 'seen' : ''}">${x.seen ? '看过了' : '还没看'}</span></div></div>`).join('');
+  } catch (e) { $('msg').textContent = '连不上家里的网关'; }
+}
+async function sendText() {
+  const text = $('text').value.trim();
+  if (!text) { $('msg').textContent = '先写点什么'; return; }
+  $('send').disabled = true;
+  try {
+    const r = await (await fetch(base + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from: who, text }) })).json();
+    $('msg').textContent = r.ok ? '发到屏幕上了' : (r.error || '没发出去');
+    if (r.ok) $('text').value = '';
+  } catch (e) { $('msg').textContent = '没发出去：连不上家里的网关'; }
+  $('send').disabled = false;
+  load();
+}
+$('send').addEventListener('click', sendText);
+// 按住说话：手机浏览器只在 https 或本机地址上给麦克风（在家用 http 时用「出门用的」https 链接）
+let rec = null, chunks = [], started = 0;
+if (!window.isSecureContext || !navigator.mediaDevices || !window.MediaRecorder) {
+  $('rec').disabled = true;
+  $('recNote').textContent = '这个链接录不了音（手机只在 https 链接里给麦克风）：用屏幕上「出门用的」那个链接打开就能录。';
+}
+async function recStart(e) {
+  e.preventDefault();
+  if (rec || $('rec').disabled) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    chunks = []; started = Date.now();
+    rec = new MediaRecorder(stream);
+    rec.ondataavailable = ev => ev.data.size && chunks.push(ev.data);
+    rec.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+      const secs = (Date.now() - started) / 1000;
+      rec = null;
+      $('rec').classList.remove('rec'); $('rec').textContent = '按住说话';
+      if (secs < 0.8) { $('msg').textContent = '太短了，按住多说一会儿'; return; }
+      $('msg').textContent = '正在发…';
+      try {
+        const r = await (await fetch(base + '/send?from=' + encodeURIComponent(who), { method: 'POST', headers: { 'Content-Type': blob.type.split(';')[0] || 'audio/webm' }, body: blob })).json();
+        $('msg').textContent = r.ok ? '语音发到屏幕上了' : (r.error || '没发出去');
+      } catch (err) { $('msg').textContent = '没发出去：连不上家里的网关'; }
+      load();
+    };
+    rec.start();
+    $('rec').classList.add('rec'); $('rec').textContent = '松开发送';
+    setTimeout(() => { if (rec && rec.state === 'recording') rec.stop(); }, 60000);
+  } catch (err) { $('msg').textContent = '没拿到麦克风：' + err.message; }
+}
+function recStop(e) { e.preventDefault(); if (rec && rec.state === 'recording') rec.stop(); }
+$('rec').addEventListener('pointerdown', recStart);
+$('rec').addEventListener('pointerup', recStop);
+$('rec').addEventListener('pointercancel', recStop);
+load();
+setInterval(load, 15000);
+</script>
+</body>
+</html>

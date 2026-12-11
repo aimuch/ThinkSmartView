@@ -3458,3 +3458,19 @@ document.addEventListener('click', e => { const b = e.target.closest('#nextAlarm
 handlers.countdowns = () => loadDays();
 setTimeout(loadDays, 3000);
 setInterval(loadDays, 5 * 60000);
+
+/* ---- 手机给屏幕留言的二维码（网关 /msg/<密钥>，和清单「手机看」同一串密钥） ---- */
+let msgOut = true;
+function showMsgQr() {
+  const l = ui.lists;
+  if (!l || !l.msg_url) return toast('还没连上网关，等一会儿再试', 'error');
+  const out = msgOut && l.msg_url_out;
+  showQr('留言', '用手机扫码<br>给屏幕留言', out ? '写字或按住录一段，发到这台的首页；出门在外也能发（手机要装 Tailscale）。'
+    : '手机连着家里的 Wi‑Fi 能发文字；要录语音得用「出门也能用」那个码（手机只在 https 里给麦克风）。', out ? l.msg_url_out : l.msg_url);
+  if (l.msg_url_out) {
+    $('qrOpts').innerHTML = `<button data-mq="1" class="${out ? 'on' : ''}">出门也能用</button><button data-mq="0" class="${out ? '' : 'on'}">只在家里</button>`;
+    $('qrOpts').hidden = false;
+  }
+}
+$('msgQrBtn').addEventListener('click', showMsgQr);
+$('qrOpts').addEventListener('click', e => { const b = e.target.closest('[data-mq]'); if (b) { msgOut = b.dataset.mq === '1'; showMsgQr(); } });

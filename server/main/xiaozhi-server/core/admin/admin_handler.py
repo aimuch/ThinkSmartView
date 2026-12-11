@@ -265,6 +265,13 @@ class AdminHandler:
                 web.get("/kiosk/lists", self.handle_kiosk_lists),
                 web.post("/kiosk/lists", self.handle_kiosk_lists_change),
                 web.get("/lists/{secret}", self.handle_lists_page),
+                # 手机给屏幕留言（core/agent/msg_board.py，想法来自 fubin0478/thinksmart-view）
+                web.get("/msg/{secret}", self.handle_msg_page),
+                web.get("/msg/{secret}/data", self.handle_msg_data),
+                web.post("/msg/{secret}/send", self.handle_msg_send),
+                web.get("/kiosk/msgboard", self.handle_kiosk_msgboard),
+                web.get("/kiosk/msgboard/audio/{id}", self.handle_kiosk_msgboard_audio),
+                web.post("/kiosk/msgboard/seen", self.handle_kiosk_msgboard_seen),
                 web.get("/lists/{secret}/data", self.handle_lists_data),
                 web.post("/lists/{secret}/data", self.handle_lists_data_change),
                 web.get("/admin/api/memory/history", self.handle_memory_history),
@@ -1953,6 +1960,8 @@ class AdminHandler:
         names = await self._blocking(self._device_names)
         ts = await intercom.tailnet_url()
         return {"url": self._lists_url(secret), "url_out": ts.rsplit("/call", 1)[0] + f"/lists/{secret}" if ts else None,
+                "msg_url": self._lists_url(secret).replace("/lists/", "/msg/"),
+                "msg_url_out": ts.rsplit("/call", 1)[0] + f"/msg/{secret}" if ts else None,
                 "devices": [{"id": d, "name": n or d} for d, n in names.items()], "here": device, "here_name": names.get(device, "")}
 
     LIST_FIELDS = ("text", "due", "time", "repeat", "remind")
@@ -1987,6 +1996,84 @@ class AdminHandler:
         except ValueError as e:
             return self._json({"ok": False, "error": str(e)})
         return self._json({"ok": True, **v, **await self._lists_extra(device, v["secret"])})
+
+    # ---------- 手机给屏幕留言（core/agent/msg_board.py） ----------
+
+    async def _msg_device(self, request):
+        from core.utils import device_lists
+        device = await self._blocking(device_lists.by_secret, request.match_info["secret"])
+        if not device:
+            raise web.HTTPNotFound()
+        return device
+
+    async def handle_msg_page(self, request: web.Request):
+        await self._msg_device(request)
+        html = (STATIC_DIR / "msg.html").read_text(encoding="utf-8")
+        return web.Response(text=html, content_type="text/html",
+                            headers={**SECURITY_HEADERS, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+    async def handle_msg_data(self, request: web.Request):
+        from core.agent import msg_board
+        device = await self._msg_device(request)
+        name = (await self._blocking(self._device_names)).get(device, "") or "小麦"
+        items = [{k: x.get(k) for k in ("id", "from", "text", "transcript", "audio", "seconds", "at", "seen")}
+                 for x in await self._blocking(msg_board.items, device)][:20]
+        return self._json({"ok": True, "device": name, "items": items})
+
+    async def handle_msg_send(self, request: web.Request):
+        """JSON {from, text}；或者正文是手机录的语音（Content-Type audio/* 或 video/*），?from= 写谁发的。"""
+        from core.agent import msg_board
+        device = await self._msg_device(request)
+        ctype = request.headers.get("Content-Type", "")
+        try:
+            if ctype.startswith(("audio/", "video/", "application/octet-stream")):
+                buf = bytearray()
+                async for chunk in request.content.iter_chunked(65536):
+                    buf.extend(chunk)
+                    if len(buf) > msg_board.MAX_AUDIO_BYTES:
+                        return self._error("语音太长了（最多一分钟）", 413)
+                wav = await self._blocking(msg_board.to_wav, bytes(buf))
+                transcript = ""
+                asr = getattr(self.ws_server, "_asr", None)
+                if callable(getattr(asr, "recognize_pcm", None)):
+                    try:
+                        pcm16 = await self._blocking(msg_board.to_wav, bytes(buf), 16000)
+                        transcript = await self._blocking(asr.recognize_pcm, pcm16[44:])
+                    except Exception:  # noqa: BLE001
+                        transcript = ""
+                item = await self._blocking(msg_board.add, device, request.query.get("from", ""), "", wav, transcript)
+            else:
+                b = await self._read_json(request)
+                item = await self._blocking(msg_board.add, device, str(b.get("from") or ""), str(b.get("text") or ""))
+        except msg_board.BoardError as e:
+            return self._json({"ok": False, "error": str(e)})
+        return self._json({"ok": True, "id": item["id"]})
+
+    async def handle_kiosk_msgboard(self, request: web.Request):
+        if not self._from_this_machine(request):
+            return self._error("仅限本机", 403)
+        from core.agent import msg_board
+        new = await self._blocking(msg_board.take_new, request.query.get("device") or "")
+        return self._json({"ok": True, "new": new})
+
+    async def handle_kiosk_msgboard_audio(self, request: web.Request):
+        if not self._from_this_machine(request):
+            return self._error("仅限本机", 403)
+        from core.agent import msg_board
+        mid = request.match_info["id"]
+        if not any(x["id"] == mid for x in await self._blocking(msg_board.items, request.query.get("device") or "")):
+            return self._error("没有这条", 404)
+        try:
+            return web.FileResponse(msg_board.audio_path(mid), headers={"Content-Type": "audio/wav"})
+        except msg_board.BoardError as e:
+            return self._error(str(e), 404)
+
+    async def handle_kiosk_msgboard_seen(self, request: web.Request):
+        if not self._from_this_machine(request):
+            return self._error("仅限本机", 403)
+        from core.agent import msg_board
+        b = await self._read_json(request)
+        return self._json({"ok": await self._blocking(msg_board.seen, str(b.get("device") or ""), str(b.get("id") or ""))})
 
     async def handle_lists_page(self, request: web.Request):
         html = (STATIC_DIR / "lists.html").read_text(encoding="utf-8")

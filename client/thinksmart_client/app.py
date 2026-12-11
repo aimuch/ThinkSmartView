@@ -1439,6 +1439,9 @@ class Client:
         return note
 
     async def note_done(self, note_id):
+        gone = next((x for x in self.notes if x['id'] == note_id), None)
+        if gone and gone.get('board'):                   # 手机那边标「看过了」
+            bg.spawn(self._hub_http('/kiosk/msgboard/seen', {'device': self.cfg['device_id'], 'id': gone['board']}))
         before = len(self.notes)
         self.notes = [n for n in self.notes if n['id'] != note_id]
         if len(self.notes) == before:
@@ -1523,6 +1526,19 @@ class Client:
         n = next((x for x in self.notes if x['id'] == note_id), None)
         if not n:
             raise ValueError('没有这条留言')
+        if n.get('audio') and n.get('board'):          # 手机录的语音：放原声
+            try:
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as s:
+                    url = f"{self.cfg['hub_http']}/kiosk/msgboard/audio/{n['board']}?" + urllib.parse.urlencode({'device': self.cfg['device_id']})
+                    async with s.get(url) as r:
+                        wav = await r.read() if r.status == 200 else None
+            except Exception:
+                wav = None
+            if wav:
+                await self._say_local(f"{n['from'] or '家里人'}的语音留言")
+                await asyncio.sleep(0.2)
+                self.audio.player.push(load_wav(io.BytesIO(wav)))
+                return {}
         await self._say_local(f"{n['from'] + '给' if n['from'] else '这是给'}{n['to']}的留言：{n['text']}")
         return {}
 
@@ -1535,11 +1551,12 @@ class Client:
             log.info('no lists from the hub: %s', e)
             return self.lists
         if data and data.get('ok'):
-            if not self.lists or data['version'] != self.lists.get('version') or data.get('url_out') != self.lists.get('url_out'):
+            if (not self.lists or data['version'] != self.lists.get('version') or data.get('url_out') != self.lists.get('url_out')
+                    or data.get('msg_url') != self.lists.get('msg_url')):
                 self._set_lists(data)
         return self.lists
 
-    LIST_KEYS = ('version', 'lists', 'scopes', 'url', 'url_out', 'devices', 'here_name')
+    LIST_KEYS = ('version', 'lists', 'scopes', 'url', 'url_out', 'msg_url', 'msg_url_out', 'devices', 'here_name')
 
     def _set_lists(self, data):
         self.lists = {k: data.get(k) for k in self.LIST_KEYS}
@@ -1613,7 +1630,29 @@ class Client:
     async def _lists_loop(self):
         while True:
             await self.refresh_lists()
+            await self.refresh_msgboard()
             await asyncio.sleep(20)
+
+    async def refresh_msgboard(self):
+        """手机给屏幕的留言（网关 core/agent/msg_board.py，想法来自 fubin0478/thinksmart-view）：取来变成首页便签，「叮」一声。"""
+        try:
+            data = await self._hub_http('/kiosk/msgboard?' + urllib.parse.urlencode({'device': self.cfg['device_id']}))
+        except Exception:
+            return
+        new = (data or {}).get('new') or []
+        for m in new:
+            text = m.get('text') or (f"🎤 语音留言 {m.get('seconds') or ''} 秒" + (f"：{m['transcript']}" if m.get('transcript') else ''))
+            self.notes, note = daily.new_note(self.notes, '家里人', text, m.get('from') or '手机')
+            note['board'] = m['id']
+            if m.get('audio'):
+                note['audio'] = True
+        if new:
+            daily.save_notes(self.notes)
+            self.events.publish('notes', self.notes_view())
+            if not self.dnd_active():
+                self.screen.poke()
+                if self.ring is None:
+                    self.play('report')
 
     # ---- 做菜模式 (cook.py): one step per screen, voice commands recognised here ----
 
