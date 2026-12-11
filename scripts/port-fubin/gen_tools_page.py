@@ -13,7 +13,7 @@ const $ = id => document.getElementById(id);
 const visible = true;
 const pluginOn = () => true;
 const tpOpen = () => false;   // 上游的专注页：这里没有
-const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock'];
+const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock', 'meds', 'cd'];
 let sunTimes = null;   // 世界时钟「本地」那张用；这里没有主页的日出日落，按城市自己算
 const etagCache = new Map();
 function post(msg) { try { parent.postMessage(Object.assign({ tools: true }, msg), '*'); } catch (e) {} }
@@ -21,7 +21,10 @@ function post(msg) { try { parent.postMessage(Object.assign({ tools: true }, msg
 for a,b in ((2554,2559),(2592,2592),(2602,2625),(3633,3633),(2921,2945)):
     js.append(L(a,b))
 js.append(L(3515,3522))
-js.append(L(3523,3555))
+js.append(L(3523,3555).replace(
+  "    if (typeof window.renderStudyTools === 'function') window.renderStudyTools(t);",
+  "    if (typeof window.renderStudyTools === 'function') window.renderStudyTools(t);\n"
+  "    if (t === 'meds' && window.renderMeds) window.renderMeds(); else if (window.stopMeds) window.stopMeds();   // 吃药提醒（meds.js）"))
 js.append("""function openToolPage(tab = 'calc') {
   const p = $('toolPage');
   if (!p) return;
@@ -59,7 +62,13 @@ boot="""<script>
 openToolPage(new URLSearchParams(location.search).get('tab') || lastToolTab());
 </script>"""
 style='\n'.join(h[8:2167]).replace('<link rel="stylesheet" href="/study_tools.css">', '<link rel="stylesheet" href="study_tools.css">')
-dom=L(2170,2181) + '\n' + L(2439,2490)   # 天气图标的渐变（WI 里的 url(#wg-…)）+ 工具页
+dom=(L(2170,2181) + '\n' + L(2439,2490))   # 天气图标的渐变（WI 里的 url(#wg-…)）+ 工具页
+# 我们加的一页：吃药提醒（meds.js，后端是上游的 /api/home/checkins）
+dom=dom.replace('<button class="tp-md" data-tl="worldclock" role="tab" aria-selected="false" type="button">世界时钟</button>',
+  '<button class="tp-md" data-tl="worldclock" role="tab" aria-selected="false" type="button">世界时钟</button>\n        <button class="tp-md" data-tl="meds" role="tab" aria-selected="false" type="button">吃药提醒</button>',1)
+dom=dom.replace('<div class="tl-pane" id="tlWcPane" aria-label="全球多时区世界时钟"></div>',
+  '<div class="tl-pane" id="tlWcPane" aria-label="全球多时区世界时钟"></div>\n      <div class="tl-pane md-pane" id="tlMedPane" aria-label="吃药提醒"></div>',1)
+assert 'tlMedPane' in dom and 'data-tl="meds"' in dom
 page=f"""<!doctype html>
 <html lang="zh-CN" data-theme="dark">
 <head>
@@ -80,6 +89,8 @@ html, body {{ margin: 0; height: 100%; overflow: hidden; }}
 {chr(10).join(js)}
 </script>
 <script src="study_tools.js"></script>
+<script src="meds.js"></script>
+<link rel="stylesheet" href="meds.css">
 {boot}
 </body>
 </html>
@@ -89,3 +100,16 @@ for f in ('study_tools.js','study_tools.css','study_data.json'):
     shutil.copy(U+'/'+f, O+'/'+f)
 if os.path.isdir(O+'/ipa'): shutil.rmtree(O+'/ipa')
 shutil.copytree(U+'/ipa', O+'/ipa')
+
+
+# 我们加的「倒数日」一页（countdowns.js，后端是上游的 CountdownStore）
+t = open(O + '/index.html').read()
+for a, b in (
+    ('type="button">吃药提醒</button>', 'type="button">吃药提醒</button>\n        <button class="tp-md" data-tl="cd" role="tab" aria-selected="false" type="button">倒数日</button>'),
+    ('aria-label="吃药提醒"></div>', 'aria-label="吃药提醒"></div>\n      <div class="tl-pane md-pane" id="tlCdPane" aria-label="倒数日"></div>'),
+    ("window.stopMeds();   // 吃药提醒（meds.js）", "window.stopMeds();   // 吃药提醒（meds.js）\n    if (t === 'cd' && window.renderCountdowns) window.renderCountdowns();   // 倒数日（countdowns.js）"),
+    ('<script src="meds.js"></script>', '<script src="meds.js"></script>\n<script src="countdowns.js"></script>'),
+):
+    assert a in t, a
+    t = t.replace(a, b, 1)
+open(O + '/index.html', 'w').write(t)

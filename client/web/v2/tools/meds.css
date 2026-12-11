@@ -1,0 +1,63 @@
+/* 工具箱「吃药提醒」（meds.js）。字号和按钮跟着工具箱：字不小于 18px，按钮不小于 52px 高 */
+.tool-page[data-tool="meds"] #tlMedPane { display: grid; }
+.md-pane { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 16px; height: 100%; min-height: 0; }
+.md-pane .tp-card { justify-content: flex-start; display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 20px 22px; }
+.md-head { display: flex; align-items: baseline; gap: 14px; }
+.md-head b { font-size: 26px; } .md-head small, .md-k, .md-h { font-size: 18px; color: var(--t2); }
+.md-h { margin-top: 6px; font-weight: 700; }
+.md-list, .md-items { display: flex; flex-direction: column; gap: 10px; }
+.md-slot, .md-item { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 16px; background: var(--card2, rgba(255,255,255,.05)); }
+.md-slot.due { box-shadow: inset 0 0 0 2px #f5a524; }
+.md-slot.done, .md-item.off { opacity: .55; }
+.md-hm { font-size: 30px; font-weight: 700; min-width: 92px; }
+.md-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.md-tx b { font-size: 22px; } .md-tx small { font-size: 17px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-btn { flex: none; height: 52px; padding: 0 20px; border-radius: 14px; font-size: 19px; font-weight: 700; color: var(--t1); background: var(--ctl, rgba(255,255,255,.08)); border: 0; }
+.md-btn.pri { background: #22c55e; color: #fff; }
+.md-btn.danger { background: #e5484d; color: #fff; }
+.md-btn.big { height: 60px; padding: 0 34px; font-size: 22px; }
+.md-btn:active, .md-chip:active { transform: scale(.96); }
+.md-in { height: 58px; padding: 0 18px; border-radius: 14px; font-size: 22px; color: var(--t1); background: var(--ctl, rgba(255,255,255,.08)); border: 2px solid transparent; outline: none; }
+.md-in:focus { border-color: #22c55e; }
+.md-row { display: flex; align-items: flex-start; gap: 12px; }
+.md-k { flex: none; width: 64px; line-height: 50px; }
+.md-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.md-chip { height: 50px; min-width: 50px; padding: 0 16px; border-radius: 12px; font-size: 19px; color: var(--t1); background: var(--ctl, rgba(255,255,255,.08)); border: 0; }
+.md-chip.on { background: #22c55e; color: #fff; font-weight: 700; }
+.md-step { display: inline-flex; align-items: center; gap: 8px; font-size: 20px; }
+.md-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.md-empty { display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; flex: 1; text-align: center; padding: 40px 10px; }
+.md-empty b { font-size: 24px; } .md-empty span { font-size: 18px; color: var(--t2); }
+@media (orientation: portrait) {
+  .md-pane { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, .8fr) minmax(0, 1.2fr); }
+}
+.md-pane .tp-card > *, .md-list > *, .md-items > * { flex: none; }
+.md-pane input.md-in { height: 58px; min-height: 58px; box-sizing: border-box; width: 100%; }
+/* 六页签：竖屏放不下原来的大小（字被截成「科学…」） */
+@media (orientation: portrait) {
+  .tl-tabs .tp-md { padding: 0 3px; font-size: 18px; }
+  .tl-head .tp-home { padding: 0 12px; }
+}
+.tl-tabs .tp-md[data-tl="meds"].on { background: rgba(34,197,94,.16); color: #86efac; box-shadow: inset 0 0 0 2px #22c55e; }
+html[data-theme="light"] .tl-tabs .tp-md[data-tl="meds"].on { color: #15803d; }
+
+/* 倒数日（countdowns.js） */
+.tool-page[data-tool="cd"] #tlCdPane { display: grid; }
+.cd-list { display: grid !important; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); align-content: start; }
+.cd-card { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border-radius: 18px; background: var(--card2, rgba(255,255,255,.05)); box-shadow: inset 4px 0 0 var(--cdc, #60a5fa); }
+.cd-card.cat-exam { --cdc: #f59e0b; } .cd-card.cat-birthday { --cdc: #f472b6; } .cd-card.cat-anniv { --cdc: #a78bfa; } .cd-card.cat-life { --cdc: #34d399; }
+.cd-card.today { box-shadow: inset 0 0 0 2px var(--cdc); }
+.cd-top { display: flex; justify-content: space-between; font-size: 16px; color: var(--t2); }
+.cd-pin { color: var(--cdc); font-weight: 700; }
+.cd-title { font-size: 23px; font-weight: 700; } .cd-title small { font-size: 16px; color: var(--t2); font-weight: 400; }
+.cd-big { font-size: 20px; color: var(--t2); } .cd-big b { font-size: 46px; color: var(--cdc); font-weight: 800; margin: 0 4px; }
+.cd-sub { font-size: 16px; color: var(--t2); }
+.cd-btns { display: flex; gap: 8px; margin-top: 4px; } .cd-btns .md-btn { height: 46px; font-size: 17px; padding: 0 14px; }
+.tl-tabs .tp-md[data-tl="cd"].on { background: rgba(96,165,250,.16); color: #93c5fd; box-shadow: inset 0 0 0 2px #60a5fa; }
+@media (orientation: portrait) {
+  .tl-tabs .tp-md { font-size: 16px; padding: 0 2px; }
+  .cd-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* 七个页签：横屏也收一点，右上角的时间不被挤掉 */
+@media (orientation: landscape) { .tl-tabs .tp-md { padding: 0 16px; font-size: 22px; } }
+@media (orientation: portrait) { #tlCdPane { grid-template-rows: minmax(0, 1fr) auto; } }

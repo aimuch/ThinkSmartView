@@ -33,3 +33,25 @@ async def test_endpoints_answer(toolbox):
         assert sh['now']['temp'] == 12 and sh['now']['icon'] == '305' and sh['now']['text'] == '小雨'
         assert sh['days'] == {'2026-12-11': [5, 13]}
         assert sh['hours'][0][2] == '100'
+
+
+@pytest.mark.asyncio
+async def test_countdowns_and_medicine(toolbox):
+    """倒数日（农历生日按今年/明年算）和吃药提醒（建、打卡、撤销、删）。"""
+    app = web.Application()
+    toolbox.register(app, fake_hub)
+    async with TestClient(TestServer(app)) as c:
+        r = await c.post('/api/home/countdowns', json={'title': '妈妈生日', 'kind': 'yearly_lunar', 'lunar_month': 3,
+                                                       'lunar_day': 12, 'category': 'birthday', 'who': '妈妈'})
+        assert (await r.json())['ok']
+        items = (await (await c.get('/api/home/countdowns')).json())['items']
+        assert items[0]['lunar_str'] == '农历三月十二' and items[0]['days'] >= 0
+        r = await c.post('/api/home/checkins', json={'action': 'create', 'title': '维生素D', 'who': '大宝', 'meal': '饭后',
+                                                     'times': ['23:59'], 'cyc': 'daily'})
+        d = await r.json()
+        it = d['items'][0]
+        assert it['title'] == '维生素D' and it['times'] == ['23:59']
+        d = await (await c.post('/api/home/checkins', json={'action': 'punch', 'id': it['id'], 'slot': '23:59'})).json()
+        assert d['today_log'].get(f"{it['id']}|23:59")
+        d = await (await c.post('/api/home/checkins', json={'action': 'delete', 'id': it['id']})).json()
+        assert d['items'] == []

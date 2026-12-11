@@ -68,6 +68,15 @@ out.append('''def _trim_idle_heap() -> bool:
 for a,b in ((216,237),(240,246),(265,287),(1881,1888),(3010,3018),(3021,3044),(3047,3057)):
     out.append(L(a,b)); out.append('\n')
 out.append('''
+# 倒数日 / 纪念日 / 生日（CountdownStore，上游 3150-3949 行）用到农历
+import calendar as _pycal   # noqa: E402
+from .lunar_python import Lunar, LunarMonth, LunarYear, Solar   # noqa: E402
+_ORIG_SOLAR = Solar
+COUNTDOWN_PATH = STATE / 'countdowns.json'
+''')
+out.append("FAMILY = ('爸爸', '妈妈', '大宝', '二宝', '爷爷', '奶奶')   # 倒数日「谁的」可选（上游写的是它自家的名字）"); out.append(L(184,184))
+out.append(L(3150,3949))
+out.append('''
 
 def get_config_city():
     return ''
@@ -112,7 +121,9 @@ def register(app, hub_http=None):
 ''')
 for a,b in ((3968,3969),(4038,4051),(4155,4163),(4407,4410),(4461,4462)):
     out.append(L(a,b)); out.append('\n')
-out.append('''    cd_conv_memo = {}
+out.append(L(3978,3989))
+out.append('''    countdowns = CountdownStore(COUNTDOWN_PATH)
+    cd_conv_memo = {}
     toolbox_reapers = []
 
     async def _toolbox_session(app_):
@@ -123,7 +134,12 @@ out.append('''    cd_conv_memo = {}
     app.cleanup_ctx.append(_toolbox_session)
 
 ''')
-blk=L(6452,8503)
+blk=L(5838,6013) + '\n' + L(6452,8503) + '''
+    app.router.add_get('/api/home/countdowns', get_countdowns)
+    app.router.add_post('/api/home/countdowns', post_countdown)
+    app.router.add_get('/api/home/countdowns/convert', get_countdown_convert)
+    app.router.add_post('/api/home/countdowns/pin', post_countdown_pin)
+    app.router.add_post('/api/home/countdowns/delete', post_countdown_delete)'''
 out.append(blk)
 out.append('''
 
