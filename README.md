@@ -56,6 +56,7 @@
 
 ## 第三方
 
+- 2026-12-11 起从 [fubin0478/thinksmart-view](https://github.com/fubin0478/thinksmart-view)（GPL-3.0，fubin0478）直接搬代码，本仓库因此改用 GPL-3.0-or-later（见 [LICENSE](LICENSE)、[COPYING](COPYING)）；在这之前的学习陪伴、AirPlay、视频对讲、声音复刻、天气详情、专注计时等是参考它的 MIT 版本思路自己写的。
 - 米家扫码登录、请求签名、MIoT 规格处理参考 [MenuBarMijia](https://gitlab.com/jryang1997/MenuBarMijia)（MIT，jryang1997）改写；客户端测试用了它的 `Tests/Fixtures/miot_golden.json`。
 - 二维码：qrcode.js（Kazuhiko Arase，MIT），在 `client/web/v2/vendor/`。
 - 模型厂商图标：[LobeHub icons](https://github.com/lobehub/lobe-icons) 1.95.1（MIT），设备上在 `client/web/logos/`，网关后台在 `server/main/xiaozhi-server/core/admin/static/logos/`；Magpie 的小喜鹊来自 [yetone/magpie](https://github.com/yetone/magpie)（MIT）；商标归各家所有。
@@ -63,3 +64,7 @@
 - 费用页的时间范围、和上一段比、趋势开关、排行、热力图、单价同步顺序参考 [CPA Manager Plus](https://github.com/seakee/CPA-Manager-Plus)（MIT，seakee）的用量分析和模型价格设计，代码是自己写的。
 - 网关后台的动效时长和缓动曲线参考 [Arc Library](https://github.com/kuratlielia/arc-library) 的 motion tokens（MIT）。
 - Grok Bot 改走 Cursor 后台发送的字段定义参考上游 issue #4 里网友的分析和 [grok-bot-cli#166](https://github.com/ScriptedAlchemy/grok-bot-cli/pull/166)。
+
+## 许可证
+
+GPL-3.0-or-later，全文见 [COPYING](COPYING)。`client/`、`server/`、`system/` 原有代码的 MIT 声明保留在各自的 `LICENSE` 里，说明见 [LICENSE](LICENSE)。

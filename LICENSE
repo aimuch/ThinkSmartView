@@ -1,0 +1,8 @@
+ThinkSmartView（小麦）仓库许可证
+================================
+
+- 本仓库整体按 GNU 通用公共许可证第 3 版或更新版本（GPL-3.0-or-later）发布，全文见 COPYING。
+  2026-12-11 起改用 GPL：这之后从 fubin0478/thinksmart-view（GPL-3.0）搬进来的代码随它的许可证。
+- client/、server/、system/ 来自 justhalfbit 的三个 MIT 仓库，它们原来的 MIT 版权和许可声明
+  保留在 client/LICENSE、server/LICENSE、system/LICENSE 里；这些文件里原有的代码仍可按 MIT 使用。
+- 从 fubin0478/thinksmart-view 搬来的第三方组件保留各自的许可证（例如 lunar_python 为 MIT）。
