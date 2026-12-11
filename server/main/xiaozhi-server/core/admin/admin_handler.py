@@ -161,6 +161,13 @@ class AdminHandler:
                 web.post("/admin/api/backup/run", self.handle_backup_run),
                 web.get("/admin/api/backup/download", self.handle_backup_download),
                 web.post("/admin/api/backup/restore", self.handle_backup_restore),
+                web.get("/admin/api/device-backups", self.handle_device_backups),
+                web.get("/admin/api/device-backups/download", self.handle_device_backup_download),
+                web.post("/admin/api/device-backups/restore", self.handle_device_backup_restore),
+                web.post("/kiosk/device-backup", self.handle_kiosk_device_backup),
+                web.get("/kiosk/device-backup/pending", self.handle_kiosk_device_backup_pending),
+                web.get("/kiosk/device-backup/file", self.handle_kiosk_device_backup_file),
+                web.post("/kiosk/device-backup/done", self.handle_kiosk_device_backup_done),
                 web.get("/admin/api/devices", self.handle_devices),
                 # 设备健康上报、后台看屏幕（设计画布第 83 块，core/agent/device_health.py）
                 web.get("/admin/api/device-health", self.handle_device_health),
@@ -850,6 +857,83 @@ class AdminHandler:
         if not entry.get("ok"):
             return self._json({"ok": False, "error": entry.get("error") or "备份没成功", "entry": entry}, 400)
         return self._json({"ok": True, "entry": entry})
+
+    # ---- 设备自己的设置备份和换机（core/agent/device_backup.py；想法来自 fubin0478/thinksmart-view） ----
+
+    async def handle_device_backups(self, request: web.Request):
+        self._require_login(request)
+        from core.agent import device_backup
+        names = await self._blocking(self._device_names)
+        return self._json({"ok": True, "devices": await self._blocking(device_backup.listing, names),
+                           "names": names})
+
+    async def handle_device_backup_download(self, request: web.Request):
+        self._require_login(request)
+        from core.agent import device_backup
+        try:
+            p = device_backup.path(request.query.get("device") or "", request.query.get("name") or "")
+        except device_backup.BackupError as e:
+            return self._error(str(e), 404)
+        dev = re.sub(r"[^0-9A-Za-z]", "", request.query.get("device") or "")[-6:]
+        return web.FileResponse(p, headers={**SECURITY_HEADERS, "Content-Type": "application/gzip",
+                                            "Content-Disposition": f'attachment; filename="xiaomai-device-{dev}-{os.path.basename(p)}"'})
+
+    async def handle_device_backup_restore(self, request: web.Request):
+        """{target, source, name}：把 source 设备的那份记成 target 待恢复；cancel: true 取消 target 待恢复的。"""
+        self._require_login(request)
+        from core.agent import device_backup
+        body = await self._read_json(request)
+        try:
+            if body.get("cancel"):
+                await self._blocking(device_backup.cancel, str(body.get("target") or ""))
+                return self._json({"ok": True})
+            item = await self._blocking(device_backup.restore_to, str(body.get("target") or ""),
+                                        str(body.get("source") or ""), str(body.get("name") or ""))
+        except device_backup.BackupError as e:
+            return self._error(str(e), 400)
+        return self._json({"ok": True, "pending": item})
+
+    async def handle_kiosk_device_backup(self, request: web.Request):
+        """?device=，正文是设备交上来的 .tar.gz。"""
+        if not self._from_this_machine(request):
+            return self._error("仅限本机", 403)
+        from core.agent import device_backup
+        buf = bytearray()           # 不用 request.read()：它有 1 MB 的上限
+        async for chunk in request.content.iter_chunked(65536):
+            buf.extend(chunk)
+            if len(buf) > device_backup.MAX_BYTES:
+                return self._error("备份太大了", 413)
+        blob = bytes(buf)
+        try:
+            return self._json({"ok": True, **await self._blocking(device_backup.save, request.query.get("device") or "", blob)})
+        except device_backup.BackupError as e:
+            return self._error(str(e), 400)
+
+    async def handle_kiosk_device_backup_pending(self, request: web.Request):
+        if not self._from_this_machine(request):
+            return self._error("仅限本机", 403)
+        from core.agent import device_backup
+        return self._json({"ok": True, "pending": await self._blocking(device_backup.pending, request.query.get("device") or "")})
+
+    async def handle_kiosk_device_backup_file(self, request: web.Request):
+        """?device=：取走记给这台设备的那份（可能是另一台设备的备份）。"""
+        if not self._from_this_machine(request):
+            return self._error("仅限本机", 403)
+        from core.agent import device_backup
+        p = await self._blocking(device_backup.pending, request.query.get("device") or "")
+        if not p:
+            return self._error("没有待恢复的", 404)
+        try:
+            return web.FileResponse(device_backup.path(p["source"], p["name"]), headers={"Content-Type": "application/gzip"})
+        except device_backup.BackupError as e:
+            return self._error(str(e), 404)
+
+    async def handle_kiosk_device_backup_done(self, request: web.Request):
+        if not self._from_this_machine(request):
+            return self._error("仅限本机", 403)
+        from core.agent import device_backup
+        await self._blocking(device_backup.done, request.query.get("device") or "")
+        return self._json({"ok": True})
 
     async def handle_backup_download(self, request: web.Request):
         """?name=：下载已有的一份；不带 name：现在打一份直接下载（不放到定期备份的地方）。"""

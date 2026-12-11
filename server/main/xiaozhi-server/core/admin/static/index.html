@@ -4879,6 +4879,45 @@ async function renderBackup(root) {
     try { await api("backup/settings", values()); page.dirty = null; toast("已保存"); openPage("backup", true); }
     catch (err) { result(`<span style="color:var(--err)">${esc(err.message)}</span>`); }
   });
+  // 设备自己的设置（来自 fubin0478/thinksmart-view 的「完整迁移备份」）：设备每天交一份；能下载，能恢复到任一台（换机）
+  const devBox = document.createElement("div");
+  devBox.className = "card panel";
+  devBox.style.marginTop = "16px";
+  root.appendChild(devBox);
+  const drawDev = async () => {
+    let dv;
+    try { dv = await api("device-backups"); } catch (err) { devBox.innerHTML = `<p class="muted">${esc(err.message)}</p>`; return; }
+    const devs = dv.devices || [], names = dv.names || {};
+    const targets = [...new Set([...Object.keys(names), ...devs.map((x) => x.device)])];
+    const label = (id) => names[id] || id;
+    devBox.innerHTML = `<div class="st-h" style="margin-bottom:10px"><b>设备自己的设置</b>
+        <span class="muted small">每台小麦每天交一份：设置、闹钟、本机照片、生词本、课程表、吃药提醒、倒数日、米家登录；每台留 7 份。换了新设备或重刷以后，选一份「恢复到」那台，它十分钟内取走、重启后就是原来的样子</span></div>
+      ${devs.length ? devs.map((x) => `<div class="bk-dev" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)">
+        <b style="min-width:120px">${esc(label(x.device))}</b>
+        <span class="muted small">${x.backups.length ? `最新 ${bkWhen(x.backups[0].at)} · ${fmtSize(x.backups[0].size)} · 共 ${x.backups.length} 份` : "还没有"}</span>
+        ${x.pending ? `<span class="chip">等它来取：${esc(label(x.pending.source))} ${esc(x.pending.name.slice(0, 8))}</span><button class="btn sm" data-dbcancel="${esc(x.device)}">取消</button>` : ""}
+        <span style="flex:1"></span>
+        ${x.backups.length ? `<select class="in" data-dbpick="${esc(x.device)}">${x.backups.map((b) => `<option value="${esc(b.name)}">${bkWhen(b.at)} · ${fmtSize(b.size)}</option>`).join("")}</select>
+          <a class="btn sm" data-dbdl="${esc(x.device)}" href="#">下载</a>
+          <select class="in" data-dbto="${esc(x.device)}">${targets.map((t) => `<option value="${esc(t)}" ${t === x.device ? "selected" : ""}>恢复到 ${esc(label(t))}</option>`).join("")}</select>
+          <button class="btn sm" data-dbrestore="${esc(x.device)}">恢复</button>` : ""}
+      </div>`).join("") : `<p class="muted small">还没有设备交过备份（客户端 0.1.727 以上每天交一次）</p>`}`;
+    const pick = (dev) => devBox.querySelector(`[data-dbpick="${CSS.escape(dev)}"]`).value;
+    devBox.querySelectorAll("[data-dbdl]").forEach((a) => (a.onclick = (e) => {
+      e.preventDefault();
+      location.href = `/admin/api/device-backups/download?device=${encodeURIComponent(a.dataset.dbdl)}&name=${encodeURIComponent(pick(a.dataset.dbdl))}`;
+    }));
+    devBox.querySelectorAll("[data-dbrestore]").forEach((b) => (b.onclick = () => busy(b, async () => {
+      const src = b.dataset.dbrestore, to = devBox.querySelector(`[data-dbto="${CSS.escape(src)}"]`).value;
+      if (!confirm(`把「${label(src)}」${pick(src).slice(0, 8)} 的设置恢复到「${label(to)}」？\n\n那台设备现在的设置会换成备份里的，十分钟内它会取走并重启客户端。`)) return;
+      try { await api("device-backups/restore", { target: to, source: src, name: pick(src) }); toast("记下了，等那台设备来取"); drawDev(); }
+      catch (err) { toast(err.message, true); }
+    })));
+    devBox.querySelectorAll("[data-dbcancel]").forEach((b) => (b.onclick = () => busy(b, async () => {
+      try { await api("device-backups/restore", { target: b.dataset.dbcancel, cancel: true }); drawDev(); } catch (err) { toast(err.message, true); }
+    })));
+  };
+  drawDev();
   $("bk-run").onclick = (e) => busy(e.target, async () => {
     if (dirty()) { toast("先保存上面的设置", true); return; }
     try { const r = await api("backup/run", {}); toast(`备份好了：${fmtSize(r.entry.size)}，放在${r.entry.where}`); }

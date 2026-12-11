@@ -53,7 +53,7 @@ import aiohttp
 import numpy as np
 
 from . import bg
-from . import cn_workday
+from . import backup, cn_workday
 from . import airplay, alarms, appproxy, door, quiet, health, kiosk_shot, intercom, broadcast, bt, camera, hub_node, config, cook, perf, daily, focus, gentle, hub_album, kids, looks, study, usb, mcp, media, offline, photos, rotation, sleep, update, wake_verify, wake_words
 from . import __version__
 from .mijia import MijiaService
@@ -405,6 +405,8 @@ class Client:
         self.gentle = gentle.Gentle(cfg.get('gentle_wake'))   # 温柔叫醒（设计画布第 46 块）
         self.usb = usb.Usb(ALBUM, ALBUM_MAX, on_change=self._usb_changed)   # USB 接口（设计画布第 46 块）
         self.hub_album = hub_album.HubAlbum(HUB_ALBUM, lambda: self.cfg['hub_http'], cfg['device_id'], ALBUM, on_change=self.publish_standby)
+        # 这台的设置每天交网关一份，网关后台能「恢复到」这台（换机；backup.py，想法来自 fubin0478/thinksmart-view）
+        self.device_backup = backup.DeviceBackup(lambda: self.cfg['hub_http'], cfg['device_id'], __version__)
         self.album_now = None   # 待机页正在放的那张（网关相册的 id），「这张是哪年的」「别放这张了」用
         self.album_want = 0     # 说了「放相册」：对话结束后进待机页
         self.dark = False       # 息屏了：页面停装饰动画（_dark_loop）
@@ -2388,6 +2390,7 @@ class Client:
         bg.forever(self._alert_loop)
         bg.forever(self._integrations_loop)
         bg.forever(self._album_loop)
+        bg.forever(self.device_backup.loop)
         bg.forever(self._dark_loop)
         bg.forever(self._offline_clips_loop)
         bg.forever(self._health_loop)
