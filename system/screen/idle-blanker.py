@@ -67,6 +67,7 @@ MIN_BRIGHTNESS  = 3800     # never go below ~93% in auto mode (WLED minimum ~120
 # the compositor. WLED hardware shuts off below ~1200, so 10 is physically dark but
 # KWin never sees 0 and leaves the DRM connector alive.
 BLANK_BRIGHTNESS = 10
+_UNSEEN = object()
 BLACK_BRIGHTNESS = 0      # 「纯黑」: the LED driver off, nothing shows (hint "black")
 BLANK_MIN      = 10       # the darkest screen-off level (the old fixed one)
 BLANK_MAX      = 1300     # the brightest one: still below MANUAL_MIN, the user's 0%
@@ -288,7 +289,7 @@ def run():
     blanked       = False
     blanked_at    = 0.0
     blank         = BLANK_BRIGHTNESS   # the user's screen-off level (hint "blank")
-    black_seq     = None           # hint "black" seen last (None: not read yet, the first one only records it)
+    black_seq     = _UNSEEN        # hint "black" seen last; the first hint read only records it
     preview       = None           # (level, until): the settings page shows a level for a moment
     previewing    = None           # the level shown now
     frozen        = False          # the page renderer is stopped
@@ -369,9 +370,12 @@ def run():
                 idle_timeout = timeout = new_idle
                 logger.info(f"Voice client: screen-off after {idle_timeout}s" if idle_timeout else "Voice client: screen-off never")
             bk = hint.get("black")
-            if isinstance(bk, int) and not isinstance(bk, bool) and bk != black_seq:
-                first, black_seq = black_seq is None, bk
-                if not first and not blanked and not hold and set_brightness(BLACK_BRIGHTNESS):
+            bk = bk if isinstance(bk, int) and not isinstance(bk, bool) else None
+            if black_seq is _UNSEEN:
+                black_seq = bk           # the hint we start with: a request from before we started is old
+            elif bk is not None and bk != black_seq:
+                black_seq = bk
+                if not blanked and not hold and set_brightness(BLACK_BRIGHTNESS):
                     logger.info("Voice client: 纯黑 — backlight off")
                     blanked = True
                     blanked_at = time.monotonic()

@@ -59,7 +59,7 @@ boot="""<script>
 openToolPage(new URLSearchParams(location.search).get('tab') || lastToolTab());
 </script>"""
 style='\n'.join(h[8:2167]).replace('<link rel="stylesheet" href="/study_tools.css">', '<link rel="stylesheet" href="study_tools.css">')
-dom=L(2439,2490)
+dom=L(2170,2181) + '\n' + L(2439,2490)   # 天气图标的渐变（WI 里的 url(#wg-…)）+ 工具页
 page=f"""<!doctype html>
 <html lang="zh-CN" data-theme="dark">
 <head>
