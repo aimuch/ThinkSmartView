@@ -10,7 +10,7 @@ import aiohttp
 from aiohttp import web
 
 from . import bg
-from . import __version__, camera, kiosk_watch, looks, netcfg, photos, toolbox, update
+from . import __version__, camera, kiosk_watch, looks, netcfg, photos, services, toolbox, update
 from .app import ALBUM, PHOTOS, ROOT, Client, local_ip
 from .device import proximity_status
 
@@ -135,6 +135,10 @@ def make_app(client: Client):
         except ValueError as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         return web.json_response({'ok': True, 'screen_off': value})
+
+    async def services_view(_request):
+        """设置 → 系统 → 后台服务：每个服务开没开、占多少内存（services.py）。"""
+        return web.json_response(await asyncio.get_running_loop().run_in_executor(None, services.view))
 
     async def auto_update_set(request):
         body = await request.json()
@@ -544,6 +548,7 @@ def make_app(client: Client):
     app.router.add_post('/api/screen-off', screen_off)
     app.router.add_post('/api/screen-black', screen_black)
     app.router.add_post('/api/update/auto', auto_update_set)
+    app.router.add_get('/api/services', services_view)
     app.router.add_get('/api/net-cfg', net_cfg)
     app.router.add_post('/api/net-cfg', net_cfg)
     app.router.add_get('/api/screen-light', screen_light)

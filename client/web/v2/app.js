@@ -3376,3 +3376,25 @@ $('autoUpdSwitch').addEventListener('click', async () => {
   if (!r.ok) { toast(r.error || '没改成', 'error'); ui.autoUpdate = !on; $('autoUpdSwitch').setAttribute('aria-checked', String(!on)); }
   else toast(on ? '好的，凌晨有新版本会自己装上' : '不自动更新了');
 });
+
+/* ---- 设置 → 系统 → 后台服务（/api/services） ---- */
+const svcMb = n => n >= 1048576 ? `${Math.round(n / 1048576)} MB` : n ? "<1 MB" : "";
+async function renderServices() {
+  let d;
+  try { d = DEMO !== null ? { items: [{ name: '语音客户端', desc: '唤醒、对话', on: true, mem: 9.6e7 }, { name: 'AirPlay', desc: '隔空播放', on: false, mem: 0 }], total: 9.6e7, ram: { total: 2e9, available: 1.2e9 } }
+    : await (await fetch('/api/services', { cache: 'no-store' })).json(); } catch (e) { d = null; }
+  if (!d || !d.items) { $('svcSub').textContent = '读不到'; return; }
+  const ram = d.ram || {};
+  $('svcSub').textContent = `合计 ${svcMb(d.total)}${ram.total ? ` · 内存还剩 ${svcMb(ram.available)} / ${svcMb(ram.total)}` : ''}`;
+  const max = Math.max(1, ...d.items.map(x => x.mem));
+  $('svcList').innerHTML = d.items.sort((a, b) => b.mem - a.mem).map(x => `<div class="svc-row${x.on ? '' : ' off'}">
+      <span class="svc-tx"><b>${esc(x.name)}</b><small>${esc(x.desc)}</small></span>
+      <span class="svc-bar"><i style="transform:scaleX(${(x.mem / max).toFixed(3)})"></i></span>
+      <span class="svc-mem">${x.on ? svcMb(x.mem) : '没开'}</span></div>`).join('');
+}
+$('svcBtn').addEventListener('click', () => {
+  const open = $('svcList').hidden;
+  $('svcList').hidden = !open;
+  $('svcBtn').textContent = open ? '收起' : '看看';
+  if (open) renderServices();
+});
