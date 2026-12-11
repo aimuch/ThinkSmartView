@@ -1232,13 +1232,15 @@ function renderFace() {
 function renderClock() {
   if (sb.shown) renderFace();
   const now = new Date();
-  $('sbTime').textContent = pad(now.getHours()) + ':' + pad(now.getMinutes());
-  $('sbDate').textContent = $('bigDate').textContent;
+  // 每秒走一次（翻页时钟要准点翻）：没变的不写，CPU 画的页面不会每秒整块重画
+  setText('sbTime', pad(now.getHours()) + ':' + pad(now.getMinutes()));
+  setText('sbDate', $('bigDate').textContent);
   const w = ui.today && ui.today.weather, n = v => (v === null || v === undefined ? '?' : Math.round(v));
-  $('sbWx').innerHTML = w ? `<span style="font-size:64px">${esc(w.icon || '')}</span><b>${n(w.temp)}°</b><span>${esc(w.text)} · ${n((w.today || {}).min)}~${n((w.today || {}).max)}°</span>` : '';
+  const wx = w ? `<span style="font-size:64px">${esc(w.icon || '')}</span><b>${n(w.temp)}°</b><span>${esc(w.text)} · ${n((w.today || {}).min)}~${n((w.today || {}).max)}°</span>` : '';
+  if (sb.wx !== wx) { sb.wx = wx; $('sbWx').innerHTML = wx; }
   const next = ui.alarms && ui.alarms.items.find(v => v.kind !== 'timer');
-  $('sbAlarm').hidden = !next;
-  if (next) $('sbAlarm').textContent = `⏰ ${dayText(next.at)} ${hhmm(next.at)} ${next.label || ''}`;
+  if ($('sbAlarm').hidden !== !next) $('sbAlarm').hidden = !next;
+  if (next) setText('sbAlarm', `⏰ ${dayText(next.at)} ${hhmm(next.at)} ${next.label || ''}`);
 }
 function photoCaption(x) {
   if (!x || !x.taken) return x && x.a ? esc(x.a) : '';
@@ -3366,7 +3368,9 @@ $('ncProxy').addEventListener('click', e => { const b = e.target.closest('[data-
 $('ncTest').addEventListener('click', () => ncRun(true));
 $('ncSave').addEventListener('click', () => ncRun(false));
 document.addEventListener('click', e => { if (e.target.closest('#setNav button[data-pane="net"]')) ncLoad(); }, true);
-ncLoad();
+// 打开设置时停在「网络」这一类：那时再读（不在每次打开页面时都叫 root 小助手）
+new MutationObserver(() => { if ($('settings').classList.contains('on') && !nc.cur && document.querySelector('.set-pane[data-pane="net"].on')) ncLoad(); })
+  .observe($('settings'), { attributes: true, attributeFilter: ['class'] });
 
 // 凌晨自动更新（来自 fubin0478/thinksmart-view）：客户端在 3:30–4:30 空闲时替你点「更新」
 $('autoUpdSwitch').addEventListener('click', async () => {

@@ -2243,6 +2243,8 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
    和高拍仪页「未检测到 USB 高拍仪」一样；内容多到放不下时 auto 边距变 0，照常从顶部排 ===== */
 .dc-wrap.setup-only > .dc-card > :first-child { margin-top: auto; }
 .dc-wrap.setup-only > .dc-card > :last-child { margin-bottom: auto; }
+/* 小麦：没有高拍仪，不放这一页（手机拍题、语音读题、打字出题照用） */
+#tabCamera { display: none !important; }
 </style>
 <style id="claude-r24">
 /* ===== 2026-12-04 Claude r24：间隔号「·」用窄字形 =====

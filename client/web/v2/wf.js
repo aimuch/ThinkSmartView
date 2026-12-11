@@ -590,8 +590,11 @@ function openTools(on, tab) {
     if (ov.hidden) return;
     try { fr.contentWindow.postMessage({ tools: 'hide' }, '*'); } catch (e) {}
     ov.hidden = true;
+    clearTimeout(openTools.unload);   // 关了 10 分钟还没再开：卸掉这一页，省内存（再开时重新载入）
+    openTools.unload = setTimeout(() => { if (ov.hidden) fr.removeAttribute('src'); }, 600000);
     return;
   }
+  clearTimeout(openTools.unload);
   const theme = document.body.dataset.theme === 'light' ? 'light' : 'dark';
   if (!fr.getAttribute('src')) fr.src = `/static/v2/tools/index.html?tab=${encodeURIComponent(tab || '')}&theme=${theme}`;
   else { try { fr.contentWindow.postMessage({ tools: 'open', tab: tab || '' }, '*'); fr.contentWindow.postMessage({ tools: 'show', theme }, '*'); } catch (e) {} }
