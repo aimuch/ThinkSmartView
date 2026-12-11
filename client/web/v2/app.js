@@ -1130,7 +1130,10 @@ $('cookVideo').addEventListener('click', () => musicPost({ action: 'cook_video' 
 // 样式 corner 照片 + 角落时钟、photo 只放照片、clock 时钟和天气；横屏遇到竖照两张并排；interval 秒换一张
 const sb = { last: Date.now(), shown: false, idx: -1, layer: 0, armed: null, timer: null, clock: null, want: 0 };
 const SB_SOURCE = [['hub', '家庭相册（网关）'], ['local', '只放这台的照片'], ['none', '不放照片']];
-const SB_STYLE = [['corner', '照片 + 角落时钟'], ['photo', '只放照片'], ['clock', '时钟和天气']];
+const SB_STYLE = [['corner', '照片 + 角落时钟'], ['photo', '只放照片'], ['clock', '时钟和天气'], ['big', '大时钟'], ['flip', '翻页时钟'], ['black', '纯黑']];
+// 时钟屏保（来自 fubin0478/thinksmart-view）：这几种不放照片；待机时左右滑动换一种，「纯黑」把背光关掉
+const SB_FACES = ['clock', 'big', 'flip', 'black'];
+const SB_FACE_NAME = { clock: '时钟和天气', big: '大时钟', flip: '翻页时钟', black: '纯黑' };
 function renderStandbyCard() {
   const st = ui.standby;
   if (!st) return;
@@ -1143,7 +1146,8 @@ function renderStandbyCard() {
   $('sbAlbRow').hidden = src !== 'hub' || !hub.albums.length;
   $('sbAlbums').innerHTML = [['', '全部'], ...hub.albums.map(a => [a.id, a.name])].map(([id, n]) =>
     `<button data-alb="${esc(id)}" class="${(id ? (st.albums || []).includes(id) : !st.albums) ? 'on' : ''}">${esc(n)}</button>`).join('');
-  $('sbStyleRow').hidden = $('sbIntRow').hidden = src === 'none';
+  $('sbStyleRow').hidden = false;
+  $('sbIntRow').hidden = src === 'none' || SB_FACES.includes(st.style);
   $('sbStyle').innerHTML = SB_STYLE.map(([k, n]) => `<button data-sty="${k}" class="${(st.style || 'corner') === k ? 'on' : ''}">${n}</button>`).join('');
   $('sbInterval').innerHTML = [10, 15, 30, 60].map(v => `<button data-int="${v}" class="${(st.interval || 15) === v ? 'on' : ''}">${v < 60 ? v + ' 秒' : '1 分钟'}</button>`).join('');
   $('sbAlbumSub').textContent = src === 'hub' ? (hub.total ? `网关相册：这台存了 ${hub.count} 张（共 ${hub.total} 张）${st.photos.length ? `；下面是这台自己的 ${st.photos.length} 张，网关后台能收进全家的相册` : ''}`
@@ -1189,16 +1193,42 @@ function showStandby(on) {
   $('standby').hidden = !on;
   clearInterval(sb.timer); clearInterval(sb.clock);
   if (on) {
-    renderClock(); nextPhoto();
-    sb.clock = setInterval(renderClock, 15000);
+    sb.face = null; renderClock(); nextPhoto();
+    sb.clock = setInterval(renderClock, 1000);
     sb.timer = setInterval(nextPhoto, Math.max(10, (ui.standby && ui.standby.interval) || 15) * 1000);
-  } else { sb.forced = false; if (DEMO === null) postJson('/api/album/now', { id: null }).catch(() => {}); }
+  } else { sb.forced = false; sb.face = null; sb.down = null; if (DEMO === null) postJson('/api/album/now', { id: null }).catch(() => {}); }
 }
 function standbyPhotos() {
   const st = ui.standby || {}, night = (ui.status.sleep || {}).active && st.night !== 'play';
-  return st.album !== false && st.style !== 'clock' && !night ? st.show || (st.photos || []).map(u => ({ u })) : [];
+  return st.album !== false && !SB_FACES.includes(st.style) && !night ? st.show || (st.photos || []).map(u => ({ u })) : [];
+}
+// 用哪种钟面：big / flip / black，或 null（原来的时钟和照片）
+function standbyFace() {
+  const st = ui.standby || {};
+  return ['big', 'flip', 'black'].includes(st.style) ? st.style : null;
+}
+function renderFace() {
+  const face = standbyFace(), el = $('sbFace');
+  el.hidden = !face;
+  if (!face) { sb.face = null; return; }
+  if (!el.firstChild) Saver.mount(el);
+  if (face === 'black' && sb.face !== 'black' && DEMO === null) postJson('/api/screen-black').catch(() => {});
+  const first = sb.face !== face;
+  sb.face = face;
+  const now = Date.now() / 1000, items = [], al = ui.alarms || {};
+  const timers = (al.items || []).filter(v => v.kind === 'timer' && v.at > now).map(v => v.at);
+  if ((al.missed || []).length) items.push({ kind: 'alarm', text: `错过 ${al.missed.length} 个`, hot: true });
+  if (timers.length) { const s = Math.round(Math.min(...timers) - now); items.push({ kind: 'timer', text: `${pad(Math.floor(s / 60))}:${pad(s % 60)}`, hot: true }); }
+  const next = (al.items || []).find(v => v.kind !== 'timer' && v.at > now && v.at - now <= 86400);
+  if (next) items.push({ kind: 'alarm', text: hhmm(next.at) });
+  const w = ui.today && ui.today.weather, lunar = (ui.today && ui.today.lunar) || '';
+  const d = new Date();
+  Saver.render({ face, portrait: innerHeight > innerWidth, night: !!(ui.status.sleep || {}).active, animate: !first && !document.hidden,
+    date: `${d.getMonth() + 1}月${d.getDate()}日 ${'日一二三四五六'.split('').map(c => '星期' + c)[d.getDay()]}`,
+    lunar: lunar && lunar.text ? `农历${lunar.text}${lunar.term || lunar.festival ? ' ' + (lunar.term || lunar.festival) : ''}` : '', wx: w ? { text: w.text, temp: w.temp } : null, items });
 }
 function renderClock() {
+  if (sb.shown) renderFace();
   const now = new Date();
   $('sbTime').textContent = pad(now.getHours()) + ':' + pad(now.getMinutes());
   $('sbDate').textContent = $('bigDate').textContent;
@@ -1240,7 +1270,26 @@ function albumNext() { if (sb.shown) { nextPhoto(); clearInterval(sb.timer); sb.
 // any touch: back to the home page (the touch that ends the standby page does nothing else)
 document.addEventListener('pointerdown', e => {
   sb.last = Date.now(); sb.pending = 0;
-  if (sb.shown) { e.preventDefault(); e.stopPropagation(); showStandby(false); sb.eatClick = Date.now(); }
+  if (sb.shown) { e.preventDefault(); e.stopPropagation(); sb.down = { x: e.clientX, y: e.clientY, at: Date.now() }; sb.eatClick = Date.now(); }
+}, true);
+// 待机时：左右滑动换一种钟面（照片时换下一张），点一下只退出待机，不落到下面的按钮上
+document.addEventListener('pointerup', e => {
+  if (!sb.shown || !sb.down) return;
+  e.preventDefault(); e.stopPropagation();
+  const dx = e.clientX - sb.down.x, dy = e.clientY - sb.down.y;
+  sb.down = null; sb.eatClick = Date.now();
+  if (Math.abs(dx) > 80 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+    const st = ui.standby || {};
+    if (SB_FACES.includes(st.style)) {
+      const i = SB_FACES.indexOf(st.style), face = SB_FACES[(i + (dx < 0 ? 1 : SB_FACES.length - 1)) % SB_FACES.length];
+      ui.standby = { ...st, style: face };
+      renderClock(); nextPhoto();
+      if (face !== 'black') Saver.pill(SB_FACE_NAME[face]);
+      setStandby({ style: face });
+    } else albumNext();
+    return;
+  }
+  showStandby(false);
 }, true);
 document.addEventListener('click', e => {
   if (sb.eatClick && Date.now() - sb.eatClick < 800) { e.preventDefault(); e.stopPropagation(); sb.eatClick = 0; }

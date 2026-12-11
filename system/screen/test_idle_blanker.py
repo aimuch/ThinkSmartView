@@ -267,3 +267,20 @@ def test_dark_does_nothing_without_the_setting_or_during_a_conversation(blanker)
     for _ in range(12):
         blanker.light(0.2); time.sleep(0.2)
     assert blanker.level() != blanker.BLANK
+
+
+def test_black_turns_the_backlight_off_and_a_touch_wakes(blanker):
+    """时钟屏保「纯黑」：每个新的 black 值马上把背光关到 0；碰一下照常亮。第一次读到的只记下，不关。"""
+    blanker.hint(hold=False, idle=60, black=1)
+    assert blanker.level() > 0
+    blanker.hint(activity=False, hold=False, idle=60, black=2)
+    assert blanker.blanked_at(0, 1)
+    assert blanker.state()["blanked"] is True and blanker.state()["blank"] == 0
+    blanker.touch()
+    assert blanker.level() > 0 and blanker.state()["blanked"] is False
+
+
+def test_black_waits_while_a_conversation_holds_the_screen(blanker):
+    blanker.hint(hold=True, idle=60, black=1)
+    blanker.hint(activity=False, hold=True, idle=60, black=2)
+    assert not blanker.blanked_at(0, 0.8)

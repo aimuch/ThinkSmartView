@@ -136,6 +136,11 @@ def make_app(client: Client):
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         return web.json_response({'ok': True, 'screen_off': value})
 
+    async def screen_black(request):
+        """时钟屏保「纯黑」：待机页换上纯黑时叫一声，背光关到 0（碰一下照常亮）。"""
+        client.screen.black()
+        return web.json_response({'ok': True})
+
     async def quiet_set(request):
         """静音和勿扰（设计画布第 81 块）：{mute, lock, alarms, dnd: 分钟 | 'morning' | 'forever' | 'off'}。"""
         body = await request.json()
@@ -496,6 +501,7 @@ def make_app(client: Client):
     app.router.add_post('/api/sleep', sleep_setting)
     app.router.add_post('/api/brightness', brightness)
     app.router.add_post('/api/screen-off', screen_off)
+    app.router.add_post('/api/screen-black', screen_black)
     app.router.add_get('/api/screen-light', screen_light)
     app.router.add_post('/api/hub-node', hub_node_switch)
     app.router.add_post('/api/work', work_settings)

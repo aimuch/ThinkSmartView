@@ -87,6 +87,7 @@ class Screen:
         self._preview = None         # (level, until): the settings page shows a screen-off level for a moment
         self.dark_lux = None         # 关灯熄屏 (设计画布第 74 块): lux at or below which the room is dark; None: off
         self._seq = time.time_ns()   # unique across client restarts
+        self._black = None           # 时钟屏保「纯黑」: (seq, at) of the last request; the hint carries it for a few seconds
 
     def hold(self):
         if self.held is not True:
@@ -160,6 +161,12 @@ class Screen:
             self.dark_lux = lux
             self._write(activity=False)
 
+    def black(self):
+        """时钟屏保「纯黑」: turn the backlight fully off now (the blanker's hint "black", system 0.2.24); a touch,
+        voice or walking up lights it again as usual."""
+        self._black = (time.time_ns(), time.time())
+        self._write(activity=False)
+
     def blank_after(self, seconds):
         if self.idle != seconds:
             self.idle = seconds
@@ -172,6 +179,8 @@ class Screen:
                 'brightness': self.level, 'idle': self.idle, 'proximity': self.proximity, 'blank': self.blank}
         if self.dark_lux:
             hint['dark_lux'] = self.dark_lux
+        if self._black and time.time() - self._black[1] < 10:   # only while fresh: a client restart must not blank
+            hint['black'] = self._black[0]
         if self._preview and self._preview[1] > time.time():
             hint['preview'] = {'level': self._preview[0], 'until': round(self._preview[1], 2)}
         if self.dimmed and self.sleep_level is not None:

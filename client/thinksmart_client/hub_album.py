@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 
 KEYS = ('source', 'albums', 'style', 'interval', 'order', 'night')
 SOURCES = ('hub', 'local', 'none')
-STYLES = ('corner', 'photo', 'clock')
+STYLES = ('corner', 'photo', 'clock', 'big', 'flip', 'black')   # 后三个是时钟屏保（大时钟、翻页时钟、纯黑），不放照片
 ORDERS = ('shuffle', 'time')
 NIGHTS = ('clock', 'play')
 INTERVALS = (10, 15, 30, 60)

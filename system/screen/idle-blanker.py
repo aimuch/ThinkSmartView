@@ -27,6 +27,9 @@ Input-idle screen blanker + ALS auto-brightness for CD-18781Y.
   to PROX_STATUS ("lux", "lux_at"); at or below dark_lux for DARK_SECONDS, with nobody touching the screen for as
   long and no conversation, the screen blanks; when the light comes back (LightGate) the screen wakes, whatever
   blanked it. Without the key (or an older client) light does nothing.
+- "black": an int (system 0.2.24, 时钟屏保「纯黑」, idea and level 0 from fubin0478/thinksmart-view): each new
+  value turns the backlight fully off now (level BLACK_BRIGHTNESS = 0 cuts the panel's LED driver, nothing
+  shows), unless a conversation holds the screen. Any touch, voice or proximity wakes it as usual.
 - THINKSMART_FREEZE_WEB=1 only (off by default since system 0.2.16): the backlight's darkest level still
   shows the page on these panels, and a stopped page left a clock that never moved, so the page keeps
   running and pauses its own animations while dark (thinksmart-client watches the backlight). When on:
@@ -64,6 +67,7 @@ MIN_BRIGHTNESS  = 3800     # never go below ~93% in auto mode (WLED minimum ~120
 # the compositor. WLED hardware shuts off below ~1200, so 10 is physically dark but
 # KWin never sees 0 and leaves the DRM connector alive.
 BLANK_BRIGHTNESS = 10
+BLACK_BRIGHTNESS = 0      # 「纯黑」: the LED driver off, nothing shows (hint "black")
 BLANK_MIN      = 10       # the darkest screen-off level (the old fixed one)
 BLANK_MAX      = 1300     # the brightest one: still below MANUAL_MIN, the user's 0%
 STATE_PATH     = HINT_PATH.with_name("thinksmart-screen-state.json")   # {"blanked", "blank", "at"}
@@ -284,6 +288,7 @@ def run():
     blanked       = False
     blanked_at    = 0.0
     blank         = BLANK_BRIGHTNESS   # the user's screen-off level (hint "blank")
+    black_seq     = None           # hint "black" seen last (None: not read yet, the first one only records it)
     preview       = None           # (level, until): the settings page shows a level for a moment
     previewing    = None           # the level shown now
     frozen        = False          # the page renderer is stopped
@@ -363,6 +368,14 @@ def run():
             if new_idle != idle_timeout:
                 idle_timeout = timeout = new_idle
                 logger.info(f"Voice client: screen-off after {idle_timeout}s" if idle_timeout else "Voice client: screen-off never")
+            bk = hint.get("black")
+            if isinstance(bk, int) and not isinstance(bk, bool) and bk != black_seq:
+                first, black_seq = black_seq is None, bk
+                if not first and not blanked and not hold and set_brightness(BLACK_BRIGHTNESS):
+                    logger.info("Voice client: 纯黑 — backlight off")
+                    blanked = True
+                    blanked_at = time.monotonic()
+                    write_state(True, BLACK_BRIGHTNESS)
             if hint.get("seq") != hint_seq:
                 hint_seq = hint.get("seq")
                 last_input = time.monotonic()

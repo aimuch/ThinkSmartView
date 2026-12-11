@@ -1,0 +1,67 @@
+/* 时钟屏保的钟面（saver.js）：大时钟、翻页时钟。尺寸按 1280×800 的屏定（横屏、竖屏各一套）。
+   样式来自 fubin0478/thinksmart-view（GPL-3.0，monitor/web/home_overlay.js），选择器改成待机页里的 #sbFace。 */
+#sbFace *{box-sizing:border-box}
+#sbFace{position:absolute;inset:0;z-index:3;background:#000;color:var(--sv-ink);display:flex;align-items:center;justify-content:center;contain:strict;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:none;font-family:"Noto Sans CJK SC","PingFang SC",sans-serif;--sv-ink:#f4f5f7;--sv-t1:#d3d8e1;--sv-t2:#8d95a3;--sv-acc:#f7b469;--sv-w:862px;--sv-dw:177px;--sv-dh:297px;--sv-dg:22px;--sv-cw:566px;--sv-ch:500px;--sv-cr:38px}
+#sbFace[data-style="flip"]{--sv-w:1160px;--sv-dw:224px;--sv-dh:376px;--sv-dg:22px}
+#sbFace[data-style="black"] .ts-sv-stage{display:none!important}
+#sbFace.ts-portrait[data-style="classic"]{--sv-w:482px;--sv-dw:226px;--sv-dh:346px;--sv-dg:30px}
+#sbFace.ts-portrait[data-style="flip"]{--sv-w:664px;--sv-dw:236px;--sv-dh:370px;--sv-dg:26px;--sv-cw:664px;--sv-ch:486px}
+#sbFace.night{--sv-ink:#a29a8c;--sv-t1:#837c70;--sv-t2:#625d54;--sv-acc:#a9713a}
+.ts-sv-stage{flex:none;width:var(--sv-w);transform:translate3d(var(--sv-dx,0px),var(--sv-dy,0px),0);transition:opacity .22s ease,transform .65s ease}
+.ts-sv-classic,.ts-sv-flip{display:none}
+.ts-sv-d{display:flex;gap:var(--sv-dg)}
+.ts-sv-d svg{display:block;flex:none;width:var(--sv-dw);height:var(--sv-dh)}
+.ts-sv-d svg.n1{width:calc(var(--sv-dw) * .66)}      /* 「1」瘦，格子也窄，不然 10 点到 19 点中间空一块 */
+/* 大时钟（12-10 按用户意见缩到第一版的 75%：横屏占屏宽 67%，竖屏 60%） */
+#sbFace[data-style="classic"] .ts-sv-classic{display:flex;align-items:center;justify-content:space-between}
+#sbFace[data-style="classic"] .ts-sv-d{width:calc(var(--sv-dw) * 2 + var(--sv-dg))}      /* 两位数占固定宽度，冒号不动：横屏都靠向冒号，竖屏居中 */
+.ts-sv-hh{justify-content:flex-end}
+#sbFace.ts-portrait[data-style="classic"] .ts-sv-d{justify-content:center}
+.ts-sv-col{display:flex;flex-direction:column;gap:78px;color:var(--sv-acc)}
+.ts-sv-col i{display:block;width:32px;height:32px;border-radius:50%;background:currentColor}
+#sbFace.ts-portrait[data-style="classic"] .ts-sv-classic{flex-direction:column;gap:39px}
+#sbFace.ts-portrait .ts-sv-col{display:none}
+#sbFace.ts-portrait .ts-sv-mm{color:var(--sv-acc)}
+/* 翻页时钟 */
+#sbFace[data-style="flip"] .ts-sv-flip{display:flex;justify-content:space-between}
+#sbFace.ts-portrait[data-style="flip"] .ts-sv-flip{flex-direction:column;gap:26px}
+.ts-sv-card{position:relative;flex:none;width:var(--sv-cw);height:var(--sv-ch);perspective:1500px}
+.ts-sv-card::after{content:"";position:absolute;left:0;right:0;top:calc(50% - 2px);height:4px;background:#000;z-index:6;pointer-events:none}
+.ts-sv-half{position:absolute;left:0;right:0;height:50%;overflow:hidden;-webkit-backface-visibility:hidden;backface-visibility:hidden}
+.ts-sv-top,.ts-sv-ft{top:0;border-radius:var(--sv-cr) var(--sv-cr) 0 0;background:linear-gradient(#27292e,#1b1d21);box-shadow:inset 0 1px 0 #3b3e45}
+.ts-sv-bot,.ts-sv-fb{bottom:0;border-radius:0 0 var(--sv-cr) var(--sv-cr);background:linear-gradient(#131417,#1c1e22)}
+.ts-sv-half .ts-sv-d{position:absolute;left:0;right:0;height:200%;align-items:center;justify-content:center}
+.ts-sv-top .ts-sv-d,.ts-sv-ft .ts-sv-d{top:0}
+.ts-sv-bot .ts-sv-d,.ts-sv-fb .ts-sv-d{bottom:0;opacity:.93}
+.ts-sv-pin-l,.ts-sv-pin-r{position:absolute;top:calc(50% - 26px);width:12px;height:52px;border-radius:4px;background:linear-gradient(90deg,#0b0b0c,#34373e 45%,#15161a);box-shadow:0 0 0 3px #000;z-index:7;pointer-events:none}
+.ts-sv-pin-l{left:-3px}.ts-sv-pin-r{right:-3px}
+.ts-sv-ft{transform-origin:50% 100%;z-index:4;display:none}
+.ts-sv-fb{transform-origin:50% 0%;transform:rotateX(90deg);z-index:5;display:none}
+.ts-sv-ft::after,.ts-sv-fb::after{content:"";position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
+@keyframes tsSvFlipTop{0%{transform:rotateX(0deg)}100%{transform:rotateX(-90deg)}}
+@keyframes tsSvFlipBot{0%{transform:rotateX(90deg)}66%{transform:rotateX(0deg)}82%{transform:rotateX(7deg)}100%{transform:rotateX(0deg)}}
+@keyframes tsSvShade{0%{opacity:0}100%{opacity:.6}}
+.ts-sv-card.flipping .ts-sv-ft{display:block;animation:tsSvFlipTop .26s ease-in forwards}
+.ts-sv-card.flipping .ts-sv-ft::after{animation:tsSvShade .26s ease-in forwards}
+.ts-sv-card.flipping .ts-sv-fb{display:block;animation:tsSvFlipBot .38s ease-out .25s both}
+.ts-sv-card.flipping .ts-sv-fb::after{animation:tsSvShade .24s ease-in .25s reverse both}
+#sbFace.night .ts-sv-half{filter:brightness(.62)}
+/* 下面一行：左边日期农历，右边天气和要留意的事 */
+.ts-sv-foot{display:flex;justify-content:space-between;align-items:flex-start;margin-top:50px}
+#sbFace[data-style="flip"] .ts-sv-foot{margin-top:42px;padding:0 8px}
+.ts-sv-fl,.ts-sv-fr{display:flex;flex-direction:column;gap:8px}
+.ts-sv-fl{flex:none;width:0}            /* 左列不占宽：上下两行各排各的，右列总是和数字的右边对齐 */
+.ts-sv-fr{flex:1;min-width:0;align-items:flex-end}
+.ts-sv-f1,.ts-sv-f3{display:flex;align-items:center;gap:13px;height:46px;font-size:37px;line-height:46px;color:var(--sv-t1);white-space:nowrap}
+.ts-sv-f2,.ts-sv-f4{display:flex;align-items:center;gap:26px;height:36px;font-size:26px;line-height:36px;color:var(--sv-t2);white-space:nowrap}
+.ts-sv-f3 svg{flex:none;width:42px;height:42px;color:var(--sv-acc)}
+#sbFace.ts-portrait[data-style="classic"] .ts-sv-f1,#sbFace.ts-portrait[data-style="classic"] .ts-sv-f3{font-size:30px;gap:10px}
+#sbFace.ts-portrait[data-style="classic"] .ts-sv-f2,#sbFace.ts-portrait[data-style="classic"] .ts-sv-f4{font-size:23px;gap:18px}
+#sbFace.ts-portrait[data-style="classic"] .ts-sv-f3 svg{width:35px;height:35px}
+.ts-sv-neg{display:inline-block;width:.42em;height:3px;margin:0 .1em .3em 0;background:currentColor;vertical-align:baseline}
+.ts-sv-it{display:inline-flex;align-items:center;gap:9px;font-variant-numeric:tabular-nums}
+.ts-sv-it svg{flex:none;width:25px;height:25px}
+.ts-sv-it.hot{color:var(--sv-acc)}
+.ts-sv-pill{position:absolute;bottom:26px;left:50%;transform:translateX(-50%);padding:0 24px;border-radius:999px;background:#1b1d22;box-shadow:inset 0 0 0 1px #33363e;color:#e6e9ef;font-size:20px;line-height:46px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .2s ease;white-space:nowrap}
+#sbFace.ts-portrait .ts-sv-pill{bottom:18px}
+.ts-sv-pill.show{opacity:1}

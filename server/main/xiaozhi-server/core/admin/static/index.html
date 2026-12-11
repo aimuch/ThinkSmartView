@@ -242,6 +242,13 @@
   .al-style .pv.corner i { left: 8px; bottom: 5px; font-size: 15px; text-shadow: 0 1px 3px #000; }
   .al-style .pv.photo i { display: none; }
   .al-style .pv.clock i { left: 10px; top: 16px; font-size: 22px; }
+  .al-style .pv.big, .al-style .pv.flip, .al-style .pv.black { background: #000; }
+  .al-style .pv.big i { left: 0; right: 0; top: 14px; text-align: center; font-size: 30px; letter-spacing: 1px; }
+  .al-style .pv.flip i { left: 0; right: 0; top: 14px; text-align: center; font-size: 26px; word-spacing: 6px; }
+  .al-style .pv.flip::before, .al-style .pv.flip::after { content: ""; position: absolute; top: 12px; width: 46px; height: 42px; border-radius: 6px; background: #1d1f24; }
+  .al-style .pv.flip::before { left: 10px; } .al-style .pv.flip::after { right: 10px; }
+  .al-style .pv.flip i { z-index: 1; }
+  .al-style .pv.black i { display: none; }
   @media (max-width: 760px) { .al-set { grid-template-columns: 1fr; gap: 6px; } .al-set .k { margin-top: 6px; } }
   .chip.on { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
   .chip.risky { border-style: dashed; }
@@ -3658,7 +3665,7 @@ async function renderAlbum(root) {
   const ymd = (t) => { const x = new Date(t * 1000); return `${x.getFullYear()} 年 ${x.getMonth() + 1} 月 ${x.getDate()} 日`; };
   const albumName = (id) => (d.albums.find((a) => a.id === id) || {}).name || "";
   const SRC = { upload: "后台和手机传的", folder: "网关上的文件夹", device: "设备上收来的" };
-  const STYLE = { corner: ["照片 + 角落时钟", "corner"], photo: ["只放照片", "photo"], clock: ["时钟和天气", "clock"] };
+  const STYLE = { corner: ["照片 + 角落时钟", "corner"], photo: ["只放照片", "photo"], clock: ["时钟和天气", "clock"], big: ["大时钟", "clock"], flip: ["翻页时钟", "clock"], black: ["纯黑（关背光）", "moon"] };
   const SOURCE = { hub: "家庭相册（网关）", local: "只放这台的照片", none: "不放照片" };
   const shown = () => d.photos.filter((p) => st.filter === "all" || (st.filter === "otd" ? p.otd : p.albums.includes(st.filter)));
   const thumb = (p) => `/admin/api/album/photo/${p.id}?size=t`;

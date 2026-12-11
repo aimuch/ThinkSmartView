@@ -131,3 +131,20 @@ async def test_dark_setting_goes_to_the_hint(hint, monkeypatch):
     assert 'dark_lux' not in hint() and saved['screen_off']['dark'] is False
     with pytest.raises(ValueError):
         await c.set_screen_off(dark_level=7)
+
+
+def test_black_goes_to_the_hint_only_while_fresh(hint, monkeypatch):
+    """时钟屏保「纯黑」：hint 里带一个新的 black（不算活动）；过了几秒不再带，客户端重启也不会让屏幕黑掉。"""
+    s = device.Screen()
+    s.release()
+    seq = hint()['seq']
+    assert 'black' not in hint()
+    s.black()
+    first = hint()['black']
+    assert hint()['seq'] == seq
+    s.black()
+    assert hint()['black'] != first
+    now = device.time.time()
+    monkeypatch.setattr(device.time, 'time', lambda: now + 11)
+    s.brightness(40)
+    assert 'black' not in hint()

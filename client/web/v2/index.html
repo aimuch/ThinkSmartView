@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="/static/v2/tokens.css">
 <link rel="stylesheet" href="/static/v2/app.css">
 <link rel="stylesheet" href="/static/v2/looks.css">
+<link rel="stylesheet" href="/static/v2/saver.css">
 </head>
 <body data-state="idle" class="fresh booting">
 <script>
@@ -989,6 +990,7 @@
   <div class="sb-time" id="sbTime"></div><div class="sb-date" id="sbDate"></div>
   <div class="sb-wx" id="sbWx"></div>
   <div class="sb-cap" id="sbCap"></div>
+  <div id="sbFace" hidden></div>
 </div>
 <!-- 做菜模式: one step per screen -->
 <div class="cook-ov" id="cookOv" hidden>
@@ -1039,6 +1041,7 @@
     <div class="qr-opts" id="qrOpts" hidden></div>
     <div class="photo-btns"><button class="upd-btn" id="qrReset" hidden>换一个链接</button><button class="upd-btn" id="qrClose">关闭</button></div></div></div></div>
 <script src="/static/v2/vendor/qrcode.js"></script>
+<script src="/static/v2/saver.js"></script>
 <script src="/static/v2/app.js"></script>
 <script src="/static/v2/home.js"></script>
 <script src="/static/v2/work.js"></script>
