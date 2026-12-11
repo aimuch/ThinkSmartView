@@ -3391,7 +3391,7 @@ async function renderServices() {
     : await (await fetch('/api/services', { cache: 'no-store' })).json(); } catch (e) { d = null; }
   if (!d || !d.items) { $('sysSvcSub').textContent = '读不到'; return; }
   const ram = d.ram || {};
-  $('sysSvcSub').textContent = `合计 ${svcMb(d.total)}${ram.total ? ` · 内存还剩 ${svcMb(ram.available)} / ${svcMb(ram.total)}` : ''}`;
+  $('sysSvcSub').textContent = `共 ${svcMb(d.total)}${ram.total ? ` · 内存剩 ${svcMb(ram.available)}` : ''}`;
   const max = Math.max(1, ...d.items.map(x => x.mem));
   $('sysSvcList').innerHTML = d.items.sort((a, b) => b.mem - a.mem).map(x => `<div class="svc-row${x.on ? '' : ' off'}">
       <span class="svc-tx"><b>${esc(x.name)}</b><small>${esc(x.desc)}</small></span>

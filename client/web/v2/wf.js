@@ -595,12 +595,25 @@ function openTools(on, tab) {
     return;
   }
   clearTimeout(openTools.unload);
-  const theme = document.body.dataset.theme === 'light' ? 'light' : 'dark';
-  if (!fr.getAttribute('src')) fr.src = `/static/v2/tools/index.html?tab=${encodeURIComponent(tab || '')}&theme=${theme}`;
-  else { try { fr.contentWindow.postMessage({ tools: 'open', tab: tab || '' }, '*'); fr.contentWindow.postMessage({ tools: 'show', theme }, '*'); } catch (e) {} }
+  const look = toolsLook();
+  if (!fr.getAttribute('src')) {
+    fr.src = `/static/v2/tools/index.html?tab=${encodeURIComponent(tab || '')}&theme=${look.theme}`;
+    fr.onload = () => { try { fr.contentWindow.postMessage({ tools: 'show', ...toolsLook() }, '*'); } catch (e) {} };
+  } else { try { fr.contentWindow.postMessage({ tools: 'open', tab: tab || '' }, '*'); fr.contentWindow.postMessage({ tools: 'show', ...look }, '*'); } catch (e) {} }
   ov.hidden = false;
 }
 window.openTools = openTools;
+// 工具箱跟着小麦当前的主题（tools/skin.css）：把主页正在用的颜色传过去；浅色主题让它用自己的浅色底子
+const TOOL_VARS = { bg0: '#050813', bg1: '#0b1128', glow1: '#18245a', glow2: '#0c3350', glow3: '#1c1546', ink: '#f2f5ff', ink2: '#b6c0e2',
+  ink3: '#939ec7', card: '#ffffff0b', card2: '#ffffff14', line: '#ffffff17', accent: '#6c8cff', accent2: '#5ee0ff', 'accent-strong': '#4a66e8' };
+function toolsLook() {
+  const cs = getComputedStyle(document.body), vars = {};
+  for (const [k, dflt] of Object.entries(TOOL_VARS)) vars[k] = cs.getPropertyValue('--' + k).trim() || dflt;
+  vars.card3 = vars.card2;
+  const t = document.body.dataset.theme || '';
+  const light = ['dawn', 'candy'].includes(t) || (t === 'lavender' && !document.body.classList.contains('sleeping'));
+  return { theme: light ? 'light' : 'dark', vars };
+}
 window.addEventListener('message', e => {
   const d = e.data || {};
   if (d.tools && d.cmd === 'close' && e.source === $('toolsFrame').contentWindow) openTools(false);

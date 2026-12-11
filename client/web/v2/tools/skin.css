@@ -1,0 +1,29 @@
+/* 小麦皮肤：工具箱（上游的页面）跟着小麦当前的主题走。主页打开工具箱时把自己的颜色传进来（--x-*，见 wf.js openTools），
+   这里把上游的颜色变量换成它们：同样的背景光晕、半透明卡片、文字三档、品牌蓝。没传进来时（单独打开）还是上游原来的样子。 */
+html.xm {
+  --bg: var(--x-bg0); --card: var(--x-card); --ctl: var(--x-card2); --ctl2: var(--x-card3); --inset: var(--x-card);
+  --line: var(--x-line); --line2: var(--x-line);
+  --t1: var(--x-ink); --t2: var(--x-ink2); --t3: var(--x-ink3); --t4: var(--x-ink3);
+  --xz: var(--x-accent); --sv: var(--x-accent); --today: var(--x-accent); --info: var(--x-accent2);
+  --shade: rgba(3, 6, 12, .6); --toast-bg: var(--x-bg1); --toast-fg: var(--x-ink);
+}
+html.xm, html.xm body {
+  background: radial-gradient(760px 560px at 20% 46%, var(--x-glow1) 0%, transparent 70%),
+              radial-gradient(820px 520px at 100% 108%, var(--x-glow2) 0%, transparent 62%),
+              radial-gradient(600px 380px at 78% -10%, var(--x-glow3) 0%, transparent 70%),
+              linear-gradient(160deg, var(--x-bg1), var(--x-bg0) 70%) fixed;
+}
+html.xm .tool-page, html.xm .tl-shell { background: transparent; }
+/* 卡片：和主页一样的圆角、细边 */
+html.xm .tp-card, html.xm .wc-card, html.xm .cd-card, html.xm .md-slot, html.xm .md-item { border: 1px solid var(--x-line); }
+html.xm .tp-card { border-radius: 24px; }
+/* 页签：选中的统一用品牌蓝描边（上游每个工具一种颜色，放在小麦里太花） */
+html.xm .tl-tabs { background: var(--x-card); box-shadow: inset 0 0 0 1px var(--x-line); }
+html.xm .tl-tabs .tp-md { color: var(--x-ink2); }
+html.xm .tl-tabs .tp-md.on, html.xm .tl-tabs .tp-md[data-tl].on {
+  background: var(--x-card3); color: var(--x-ink); box-shadow: inset 0 0 0 2px var(--x-accent);
+}
+html.xm .tp-home { background: var(--x-card); box-shadow: inset 0 0 0 1px var(--x-line); color: var(--x-ink); }
+/* 吃药提醒、倒数日里的主按钮跟品牌色 */
+html.xm .md-chip.on, html.xm .md-btn.pri { background: var(--x-accent-strong); }
+html.xm .md-in:focus { border-color: var(--x-accent); }

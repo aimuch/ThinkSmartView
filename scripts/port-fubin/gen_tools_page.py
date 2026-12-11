@@ -56,6 +56,10 @@ window.addEventListener('message', e => {
   if (d.tools === 'hide') { if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); const a = $('tlDictAudio'); if (a && !a.paused) a.pause(); }
   if (d.tools === 'show' && typeof window.resumeStudyTools === 'function') window.resumeStudyTools();
   if (d.theme) { document.documentElement.setAttribute('data-theme', d.theme === 'light' ? 'light' : 'dark'); if (typeof window.syncWorldClockTheme === 'function') window.syncWorldClockTheme(); }
+  if (d.vars && typeof d.vars === 'object') {   // 小麦皮肤（skin.css）：主页当前主题的颜色
+    for (const [k, v] of Object.entries(d.vars)) if (/^[a-z0-9-]+$/.test(k) && typeof v === 'string' && v.length < 200) document.documentElement.style.setProperty('--x-' + k, v);
+    document.documentElement.classList.add('xm');
+  }
 });
 """)
 boot="""<script>
@@ -109,6 +113,7 @@ for a, b in (
     ('aria-label="吃药提醒"></div>', 'aria-label="吃药提醒"></div>\n      <div class="tl-pane md-pane" id="tlCdPane" aria-label="倒数日"></div>'),
     ("window.stopMeds();   // 吃药提醒（meds.js）", "window.stopMeds();   // 吃药提醒（meds.js）\n    if (t === 'cd' && window.renderCountdowns) window.renderCountdowns();   // 倒数日（countdowns.js）"),
     ('<script src="meds.js"></script>', '<script src="meds.js"></script>\n<script src="countdowns.js"></script>'),
+    ('<link rel="stylesheet" href="meds.css">', '<link rel="stylesheet" href="meds.css">\n<link rel="stylesheet" href="skin.css">'),
 ):
     assert a in t, a
     t = t.replace(a, b, 1)
