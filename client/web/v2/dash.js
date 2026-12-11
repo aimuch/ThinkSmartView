@@ -284,7 +284,9 @@ function plan() {
   for (let i = 0; i < 42; i++) {
     const d = new Date(start); d.setDate(start.getDate() + i);
     if (i >= 35 && d.getMonth() !== now.getMonth()) break;
-    cells += `<button class="${d.getMonth() !== now.getMonth() ? 'o ' : ''}${sameDay(d, now) ? 't ' : ''}${has.has(d.toDateString()) ? 'e ' : ''}${D.day === d.toDateString() ? 'sel' : ''}" data-day="${d.toDateString()}">${d.getDate()}</button>`;
+    // 国家放假安排：放假的日子角上「休」，调休上班的「班」（客户端 cn_workday 给的这个月和下个月）
+    const hm = ((ui.today && ui.today.holidays) || {})[`${d.getFullYear()}-${pad(d.getMonth() + 1)}`], hd = hm && hm[String(d.getDate())];
+    cells += `<button class="${d.getMonth() !== now.getMonth() ? 'o ' : ''}${sameDay(d, now) ? 't ' : ''}${has.has(d.toDateString()) ? 'e ' : ''}${hd ? (hd.off ? 'hol ' : 'wk ') : ''}${D.day === d.toDateString() ? 'sel' : ''}" data-day="${d.toDateString()}"${hd ? ` title="${esc(hd.name)}${hd.off ? '' : '调休上班'}"` : ''}>${d.getDate()}${hd ? `<i class="dc-tag">${hd.off ? '休' : '班'}</i>` : ''}</button>`;
   }
   set('dCal', `<div class="dc-h"><b>${now.getFullYear()} 年 ${now.getMonth() + 1} 月</b><small>${lunar && lunar.text ? '农历' + esc(lunar.text) : ''}</small></div>` +
     `<div class="d-cal">${['一', '二', '三', '四', '五', '六', '日'].map(w => `<span>${w}</span>`).join('')}${cells}</div>` +

@@ -737,6 +737,10 @@ img.dm-cover { object-fit: cover; background: var(--card2); } .dm-cover.mu-nocv 
 .d-cal .sel { box-shadow: 0 0 0 2px var(--accent); }
 .d-cal .e::after { content: ""; position: absolute; left: 50%; bottom: 3px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--accent); }
 .d-cal .t.e::after { background: #fff; }
+.d-cal .dc-tag { position: absolute; top: 1px; right: 3px; font-size: 11px; line-height: 1; font-style: normal; font-weight: 700; }
+.d-cal .hol { color: #e5484d; } .d-cal .hol .dc-tag { color: #e5484d; }
+.d-cal .wk .dc-tag { color: var(--ink3); }
+.d-cal .t .dc-tag { color: #fff; }
 .d-quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .d-quick button { height: 46px; border-radius: 14px; background: var(--card2); font-size: 17px; color: var(--ink); }
 .d-quick button:active, .d-cal button:active, .d-note:active { transform: scale(.95); }

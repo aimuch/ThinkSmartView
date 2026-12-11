@@ -53,6 +53,7 @@ import aiohttp
 import numpy as np
 
 from . import bg
+from . import cn_workday
 from . import airplay, alarms, appproxy, door, quiet, health, kiosk_shot, intercom, broadcast, bt, camera, hub_node, config, cook, perf, daily, focus, gentle, hub_album, kids, looks, study, usb, mcp, media, offline, photos, rotation, sleep, update, wake_verify, wake_words
 from . import __version__
 from .mijia import MijiaService
@@ -2101,6 +2102,12 @@ class Client:
                 today['weather'] = dict(old, stale_min=int((time.monotonic() - old['_at']) // 60))
             elif isinstance(today['weather'], dict):
                 today['weather'] = dict(today['weather'], _at=time.monotonic() - 60 * (today['weather'].get('stale_min') or 0))
+            # 国家放假安排（cn_workday）：这个月和下个月的「休」「班」，月历上标出来
+            d = datetime.date.today()
+            nxt = (d.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
+            today['holidays'] = {f'{y}-{m:02d}': {str(k): v for k, v in cn_workday.month(y, m).items()}
+                                 for y, m in ((d.year, d.month), (nxt.year, nxt.month))}
+            today['holiday'] = cn_workday.holiday(d)
             self.today = today
             self.events.publish('today', self.today)
             if self.airplay:

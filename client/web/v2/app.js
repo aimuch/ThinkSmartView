@@ -86,7 +86,8 @@ function tick() {
   setText('bigTime', hm);
   const lunar = ui.today && ui.today.lunar;
   setText('bigDate', `${now.getMonth() + 1}月${now.getDate()}日  星期${WEEK[now.getDay()]}` +
-    (lunar && lunar.text ? `  ·  农历${lunar.text}${lunar.term ? ' ' + lunar.term : ''}${lunar.festival ? ' ' + lunar.festival : ''}` : ''));
+    (lunar && lunar.text ? `  ·  农历${lunar.text}${lunar.term ? ' ' + lunar.term : ''}${lunar.festival ? ' ' + lunar.festival : ''}` : '') +
+    (ui.today && ui.today.holiday ? `  ·  ${ui.today.holiday[1] ? ui.today.holiday[0] + '放假' : '调休上班'}` : ''));
   const h = now.getHours();
   setText('greet', h < 5 ? '夜深了' : h < 9 ? '早上好' : h < 12 ? '上午好' : h < 14 ? '中午好' : h < 18 ? '下午好' : h < 23 ? '晚上好' : '夜深了');
   setText('ringTime', hm);
