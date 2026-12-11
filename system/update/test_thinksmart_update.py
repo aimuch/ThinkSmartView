@@ -269,3 +269,10 @@ def test_a_cut_download_fails_cleanly_in_chinese(tu, source, monkeypatch):
     msg = tu.load_status()['job']['message']
     assert msg.startswith('下载失败') and 'IncompleteRead' not in msg and 'bytes' not in msg
     assert tu.current_version() == '1.1.0'
+
+
+def test_a_running_timer_counts_as_running(tu, monkeypatch):
+    """定时器没有 NRestarts：以前读成空，自检就说它「没有正常运行」，系统层 0.2.24 第一次装时因此退回了。"""
+    monkeypatch.setattr(tu, 'run_cmd', lambda *a, **k: (0, 'ActiveState=active\n'))
+    assert tu.unit_state('system', 'x.timer') == (True, '0')
+    assert tu.system_checks(['system:x.timer'], need_hub=False) == {'system:x.timer': '0'}

@@ -26,10 +26,10 @@ require python3-gi
 # maintenance (from fubin0478/thinksmart-view): weekly eMMC clean-up + fstrim, OOM priorities every 15 minutes
 maint/thinksmart-storage-maint          /usr/local/sbin/thinksmart-storage-maint          755 root none
 maint/thinksmart-storage-maint.service  /etc/systemd/system/thinksmart-storage-maint.service 644 root none
-maint/thinksmart-storage-maint.timer    /etc/systemd/system/thinksmart-storage-maint.timer   644 root system:thinksmart-storage-maint.timer
+maint/thinksmart-storage-maint.timer    /etc/systemd/system/thinksmart-storage-maint.timer   644 root none
 maint/thinksmart-oom-protect            /usr/local/sbin/thinksmart-oom-protect            755 root none
 maint/thinksmart-oom-protect.service    /etc/systemd/system/thinksmart-oom-protect.service 644 root none
-maint/thinksmart-oom-protect.timer      /etc/systemd/system/thinksmart-oom-protect.timer   644 root system:thinksmart-oom-protect.timer
+maint/thinksmart-oom-protect.timer      /etc/systemd/system/thinksmart-oom-protect.timer   644 root none
 
 # screen: shell, welcome page, system keyboard
 kiosk/thinksmart-kiosk.py           /usr/local/bin/thinksmart-kiosk.py              755 root kiosk

@@ -795,7 +795,8 @@ def unit_state(kind, unit):
     show = ('systemctl', 'show', '-p', 'ActiveState', '-p', 'NRestarts', unit)
     rc, out = run_cmd(*show) if kind == 'system' else as_user(show[0], '--user', *show[1:])
     vals = dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
-    return vals.get('ActiveState') == 'active', vals.get('NRestarts')
+    # timers, paths and sockets have no NRestarts: count them as never restarted (None read as "not running")
+    return vals.get('ActiveState') == 'active', vals.get('NRestarts', '0')
 
 
 def kiosk_pid():
