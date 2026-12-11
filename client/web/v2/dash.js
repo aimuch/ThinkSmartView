@@ -68,7 +68,7 @@ function alarmRows(max) {
 function alarms() {
   const rows = alarmRows(4);
   // 倒数日、今天的药（工具箱；点一下打开那一页）
-  const days = (window.daysInfo ? window.daysInfo() : []).map(x => `<div class="d-tl${x.hot ? ' hot' : ''}" data-days="${x.k}"><b>${x.icon}</b><span>${esc(x.strong)} ${esc(x.text)}</span><i>${x.k === 'cd' ? '倒数日' : '吃药'}</i></div>`).join('');
+  const days = (window.daysInfo ? window.daysInfo() : []).map(x => `<div class="d-tl${x.hot ? ' hot' : ''}" data-days="${x.k}"><b>${esc(x.short)}</b><span>${x.icon} ${esc(x.label)}</span><i>${x.k === 'cd' ? '倒数日' : '吃药'}</i></div>`).join('');
   return head('⏰', '闹钟和提醒') + (rows || days ? (rows || '') + days : '<div class="dm">没有闹钟。说「明早 7 点叫我」</div>');
 }
 function brief() {

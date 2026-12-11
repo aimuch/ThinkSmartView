@@ -3434,9 +3434,11 @@ ui.days = { cd: null, med: null };
 function daysInfo() {
   const out = [], cd = ui.days.cd, m = ui.days.med;
   if (cd) out.push({ k: 'cd', icon: '📅', strong: cd.title, text: cd.kind === 'countup' ? `第 ${Math.abs(cd.days) + 1} 天` : cd.days === 0 ? '就是今天' : `还有 ${cd.days} 天`,
+    short: cd.kind === 'countup' ? `第${Math.abs(cd.days) + 1}天` : cd.days === 0 ? '今天' : `${cd.days} 天`, label: cd.title,
     say: cd.kind === 'countup' ? `${cd.title}第 ${Math.abs(cd.days) + 1} 天` : cd.days === 0 ? `今天是${cd.title}` : `离${cd.title}还有 ${cd.days} 天` });
-  if (m && m.due_now) out.push({ k: 'meds', icon: '💊', strong: `${m.due_now} 次`, text: '药到点了', hot: true, say: `有 ${m.due_now} 次药到点了` });
-  else if (m && m.pending) out.push({ k: 'meds', icon: '💊', strong: `${m.pending} 次`, text: `药今天还没吃${m.next_label ? ' · ' + m.next_label : ''}`, say: `今天还有 ${m.pending} 次药` });
+  if (m && m.due_now) out.push({ k: 'meds', icon: '💊', strong: `${m.due_now} 次`, text: '药到点了', hot: true, say: `有 ${m.due_now} 次药到点了`, short: `${m.due_now} 次`, label: '药到点了' });
+  else if (m && m.pending) out.push({ k: 'meds', icon: '💊', strong: `${m.pending} 次`, text: `药今天还没吃${m.next_label ? ' · ' + m.next_label : ''}`, say: `今天还有 ${m.pending} 次药`,
+    short: `${m.pending} 次`, label: `药还没吃${m.next_label ? ' · ' + m.next_label : ''}` });
   return out;
 }
 function daysChips() {
