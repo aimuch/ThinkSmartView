@@ -583,8 +583,32 @@ handlers.window = w => {
 };
 
 
+/* ---------------- 工具箱：全屏框里放 tools/index.html；「主页」按钮发 {tools, cmd: 'close'} 回来 ---------------- */
+function openTools(on, tab) {
+  const ov = $('toolsOv'), fr = $('toolsFrame');
+  if (!on) {
+    if (ov.hidden) return;
+    try { fr.contentWindow.postMessage({ tools: 'hide' }, '*'); } catch (e) {}
+    ov.hidden = true;
+    return;
+  }
+  const theme = document.body.dataset.theme === 'light' ? 'light' : 'dark';
+  if (!fr.getAttribute('src')) fr.src = `/static/v2/tools/index.html?tab=${encodeURIComponent(tab || '')}&theme=${theme}`;
+  else { try { fr.contentWindow.postMessage({ tools: 'open', tab: tab || '' }, '*'); fr.contentWindow.postMessage({ tools: 'show', theme }, '*'); } catch (e) {} }
+  ov.hidden = false;
+}
+window.openTools = openTools;
+window.addEventListener('message', e => {
+  const d = e.data || {};
+  if (d.tools && d.cmd === 'close' && e.source === $('toolsFrame').contentWindow) openTools(false);
+  if (d.tools && d.cmd === 'touch' && e.source === $('toolsFrame').contentWindow) sb.last = Date.now();   // 在工具箱里点着：待机页别盖上来
+});
+$('tryTools').addEventListener('click', () => openTools(true));
+$('dToolsBtn').addEventListener('click', () => openTools(true));
+
 /* ---------------- 打开页面（语音、口令，设计画布第 53 块） ---------------- */
 function closeAll() {
+  openTools(false);
   document.querySelectorAll('.sheet.on').forEach(el => el.classList.remove('on'));
   $('settings').classList.remove('on');
   if (window.openWork) window.openWork(false);
@@ -597,6 +621,7 @@ handlers.open_page = ({ page }) => {
   const [main, sub] = page.split('.');
   if (main === 'work' && window.openWork) window.openWork(true, sub);   // 「打开机柜」「看看仓库同步」：直接到那一页（设计画布第 71 块）
   else if (main === 'weather') window.openWeather(true);
+  else if (main === 'tools') openTools(true, sub);
   else if (main === 'focus') openFocus(true);
   else if (main === 'study') openStudyDay(true);
   else if (main === 'smart' && window.miApi) window.miApi.openHome(true);

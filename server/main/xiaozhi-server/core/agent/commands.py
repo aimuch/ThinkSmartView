@@ -211,6 +211,7 @@ CATEGORIES = [
     ("screen", "亮度、睡眠", "屏幕亮一点 · 调暗 · 亮度调到{数字} · 开启睡眠模式 · 关闭睡眠模式", "好的"),
     ("media", "播放、学习陪伴", "停止播放 · 别放了 · 打开学习陪伴 · 关掉学习陪伴", "好的"),
     ("music", "放歌、放视频", "放儿歌 · 放英语第3课 · 接着放英语 · 看红烧肉的视频 · 放{歌名} · 下一首 · 下一集 · 暂停 · 继续 · 单曲循环", "（按结果说）"),
+    ("tools", "工具箱", "打开工具箱 · 世界时钟 · 计算器 · 英语词典 · 课程表 · 汇率换算", "好的"),
 ]
 CATEGORY_IDS = [c[0] for c in CATEGORIES]
 
@@ -220,8 +221,13 @@ PAGES = [  # 设备「打开页面」能去的地方（和客户端 PAGES 一致
     ("smart", "家居"), ("settings", "设置"), ("settings.screen", "设置 · 屏幕和声音"), ("settings.looks", "设置 · 外观"),
     ("settings.net", "设置 · 网络"), ("settings.system", "设置 · 系统"), ("settings.alarms", "设置 · 闹钟和作息"),
     ("settings.family", "设置 · 家人"), ("settings.voice", "设置 · 语音"), ("album", "待机页 · 家庭相册"),
+    ("tools", "工具箱"), ("tools.calc", "工具箱 · 科学计算"), ("tools.dict", "工具箱 · 英语词典"), ("tools.sched", "工具箱 · 课程表"),
+    ("tools.fx", "工具箱 · 汇率换算"), ("tools.worldclock", "工具箱 · 世界时钟"),
     ("close", "关掉当前页面"),
 ]
+# 工具箱几页的叫法（来自 fubin0478/thinksmart-view 的工具箱）
+TOOL_WORDS = [("worldclock", r"世界时钟|时区|各地时间"), ("calc", r"科学计算器?|计算器"), ("dict", r"英语词典|英文词典|词典|查单词"),
+              ("sched", r"课程表|课表"), ("fx", r"汇率换算|汇率|换算汇率"), ("", r"工具箱")]
 PAGE_IDS = [p[0] for p in PAGES]
 
 DEFAULT_CUSTOM = [{
@@ -235,6 +241,10 @@ TIMER_WORDS = r"(?:倒计时|计时器?|定时器?)"
 
 def _builtin(t: str, now: datetime.datetime, raw: str = ""):
     """内置口令：认出来返回 Plan；认不出 None。t 是 clean 过的整句，raw 是没换数字的（歌名用）。"""
+    # ---- 工具箱：打开世界时钟、计算器、英语词典、课程表、汇率换算
+    for tab, words in TOOL_WORDS:
+        if re.fullmatch(rf"(?:帮我)?(?:打开|看看|看一下|开一下|去)?(?:一下)?(?:{words})(?:页面?)?", t):
+            return Plan("tools", "tool", "好的", tool="self.screen.open_page", args={"page": "tools." + tab if tab else "tools"})
     # ---- 日期时间
     if re.fullmatch(r"(?:现在)?(?:几点了?|几点钟|什么时间|几点几分)|现在时间|报时", t):
         return Plan("datetime", "answer", f"现在是 {now.hour}:{now.minute:02d}")

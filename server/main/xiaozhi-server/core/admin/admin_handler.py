@@ -2068,14 +2068,23 @@ class AdminHandler:
 
     async def handle_kiosk_weather(self, request: web.Request):
         """[xiaozhi-hub] ?device=&city=：设备天气详情页（设计画布第 47 块）。city 为空是这台设备的住宅地址（同 /kiosk/today），
-        否则按地名查。20 分钟缓存；查不到时 ok:false 和原因。"""
+        否则按地名查；?ll=纬度,经度&name= 按坐标查（世界时钟的城市）。20 分钟缓存；查不到时 ok:false 和原因。"""
         if not self._from_this_machine(request):
             return self._error("仅限本机", 403)
         from core.utils import device_homes, open_meteo
 
         city = (request.query.get("city") or "").strip()[:40]
         place, name = None, city
-        if not city:
+        ll = (request.query.get("ll") or "").split(",")
+        if len(ll) == 2:
+            try:
+                lat, lon = float(ll[0]), float(ll[1])
+            except ValueError:
+                return self._error("ll 要是 纬度,经度", 400)
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                return self._error("ll 要是 纬度,经度", 400)
+            place = {"latitude": round(lat, 2), "longitude": round(lon, 2), "name": (request.query.get("name") or "")[:20]}
+        elif not city:
             place = device_homes.get(request.query.get("device") or "")
             if not place:
                 merged = await self._blocking(self._merged)

@@ -154,7 +154,7 @@
         </div>
         <div class="home-notes" id="homeNotes"></div>
         <button class="home-list" id="homeList" hidden></button>
-        <div class="try" id="tryLabel">试试这样问我<button class="try-focus" id="tryFocus">🍅 专注</button></div>
+        <div class="try" id="tryLabel">试试这样问我<button class="try-focus" id="tryFocus">🍅 专注</button><button class="try-focus" id="tryTools">🧰 工具箱</button></div>
         <div class="chips" id="chips"></div>
       </div>
 
@@ -177,7 +177,7 @@
       <div class="dg ds-right"><div class="d-chips ds-scenes" id="dSceneBar"></div><div class="ds-kinds" id="dKinds"></div><div class="ds-rooms" id="dRooms"></div></div>
     </div>
     <div class="dash-pane" data-dp="plan">
-      <div class="dg dp-left"><button class="dc d-focus" id="dFocusBtn"><b>🍅 专注</b><small>番茄钟和自然声音</small></button><div class="dc" id="dCal"></div><div class="dc dc-grow" id="dTimers"></div></div>
+      <div class="dg dp-left"><div class="d-two"><button class="dc d-focus" id="dFocusBtn"><b>🍅 专注</b><small>番茄钟和自然声音</small></button><button class="dc d-focus" id="dToolsBtn"><b>🧰 工具箱</b><small>世界时钟、计算、词典</small></button></div><div class="dc" id="dCal"></div><div class="dc dc-grow" id="dTimers"></div></div>
       <div class="dc dp-mid" id="dNext"></div>
       <div class="dg dp-right"><div class="dc" id="dPlanLists"></div><div class="dc dc-grow" id="dPlanNotes"></div></div>
     </div>
@@ -920,6 +920,8 @@
     </div>
   </div>
 </div>
+<!-- 工具箱（wf.js；页面 tools/index.html 来自 fubin0478/thinksmart-view）：科学计算、英语词典、课程表、汇率换算、世界时钟 -->
+<div class="tools-ov" id="toolsOv" hidden><iframe id="toolsFrame" title="工具箱" allow="autoplay"></iframe></div>
 <!-- 专注计时（wf.js，设计画布第 47 块） -->
 <div class="sheet fz" id="fzSheet">
   <div class="sheet-bar">

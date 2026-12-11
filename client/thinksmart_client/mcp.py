@@ -377,7 +377,8 @@ FOCUS_TOOLS = [   # 专注计时（focus.py，设计画布第 47 块）
 ]
 PAGES = ('home', 'work', 'work.rack', 'work.desk', 'work.repo', 'work.hub', 'weather', 'focus', 'study', 'smart', 'settings',
          'settings.screen', 'settings.looks', 'settings.net', 'settings.system', 'settings.alarms', 'settings.family',
-         'settings.voice', 'album', 'close')   # 和网关 core/agent/commands.py 的 PAGES 一致
+         'settings.voice', 'album', 'tools', 'tools.calc', 'tools.dict', 'tools.sched', 'tools.fx', 'tools.worldclock',
+         'close')   # 和网关 core/agent/commands.py 的 PAGES 一致
 PAGE_TOOLS = [   # 打开设备上的页面（设计画布第 53 块）
     {
         'name': 'self.screen.open_page',
@@ -386,6 +387,8 @@ PAGE_TOOLS = [   # 打开设备上的页面（设计画布第 53 块）
                        '「打开设置」settings，设置里的分类 settings.screen（屏幕和声音）/ settings.looks（外观）/ settings.net（网络）/ '
                        'settings.system（系统）/ settings.alarms（闹钟和作息）/ settings.family（家人）/ settings.voice（语音）；'
                        '「放相册」「看相册」「放家庭相册」「看看照片」album（说完进待机页轮播家庭相册）；'
+                       '「工具箱」tools；「计算器」tools.calc；「英语词典」「查单词」tools.dict；「课程表」tools.sched；「汇率换算」tools.fx；'
+                       '「世界时钟」「各地时间」tools.worldclock；'
                        '「回首页」home；「关掉」「退出这个页面」close。打开后只说一句「好的」。',
         'inputSchema': {'type': 'object', 'properties': {'page': {'type': 'string', 'enum': list(PAGES)}}, 'required': ['page']},
     },

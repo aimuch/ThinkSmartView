@@ -438,7 +438,11 @@ def main():
             shell += '\n' + f.read()
     except OSError:
         shell = shell.replace('keyboard: true', 'keyboard: false')
-    ucm.add_script(WebKit2.UserScript.new(shell, WebKit2.UserContentInjectedFrames.TOP_FRAME,
+    # every local frame too (the client's 工具箱 is a full-screen frame with text fields); other sites' frames
+    # get nothing (shell keyboard is ours, not theirs)
+    shell = ("(function(){if(window===window.top||location.protocol==='file:'||location.hostname==='127.0.0.1'"
+             "||location.hostname==='localhost'||location.hostname==='[::1]'){\n" + shell + "\n}})();")
+    ucm.add_script(WebKit2.UserScript.new(shell, WebKit2.UserContentInjectedFrames.ALL_FRAMES,
                                           WebKit2.UserScriptInjectionTime.START, None, None))
     # First on every page, before the page's own listeners (fubin0478/thinksmart-view tapguard.js)
     try:

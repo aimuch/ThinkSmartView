@@ -10,7 +10,7 @@ import aiohttp
 from aiohttp import web
 
 from . import bg
-from . import __version__, camera, kiosk_watch, looks, photos, update
+from . import __version__, camera, kiosk_watch, looks, photos, toolbox, update
 from .app import ALBUM, PHOTOS, ROOT, Client, local_ip
 from .device import proximity_status
 
@@ -198,6 +198,29 @@ def make_app(client: Client):
         except ValueError as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         return web.json_response({'ok': True})
+
+    async def alarms_list(_request):
+        """闹钟和提醒（本机的工具页用，例如吃药提醒；来自 fubin0478/thinksmart-view）。"""
+        return web.json_response({'ok': True, **client.alarm_view()}, headers={'Cache-Control': 'no-store'})
+
+    async def alarm_create(request):
+        """本机页面建一条闹钟或提醒：{kind, label, say, repeat, weekdays, month_day, time, date, hours, minutes, ...}。"""
+        try:
+            body = await request.json()
+            assert isinstance(body, dict)
+        except Exception:
+            return web.json_response({'ok': False, 'error': '要 JSON'}, status=400)
+        kind = str(body.get('kind') or 'alarm').strip()
+        rule = str(body.get('repeat') or '').strip() or None
+        repeat = rule and {'type': rule, 'days': body.get('weekdays'), 'day': body.get('month_day')}
+        when = {k: body[k] for k in ('hours', 'minutes', 'seconds', 'time', 'date', 'days_from_today')
+                if body.get(k) is not None and body.get(k) != ''}
+        try:
+            item = await client.create_alarm(kind=kind, label=str(body.get('label') or '').strip()[:60],
+                                             say=str(body.get('say') or '').strip()[:200], repeat=repeat, **when)
+        except (ValueError, TypeError, OverflowError) as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=400)
+        return web.json_response({'ok': True, 'item': item})
 
     async def alarm_delete(request):
         body = await request.json()
@@ -510,6 +533,8 @@ def make_app(client: Client):
     app.router.add_post('/api/volume', volume)
     app.router.add_post('/api/alarm-volume', alarm_volume)
     app.router.add_post('/api/alarm-tone', alarm_tone)
+    app.router.add_get('/api/alarms', alarms_list)
+    app.router.add_post('/api/alarms/create', alarm_create)
     app.router.add_post('/api/alarms/delete', alarm_delete)
     app.router.add_post('/api/alarms/snooze', alarm_snooze)
     app.router.add_post('/api/alarms/stop', alarm_stop)
@@ -1049,6 +1074,9 @@ def make_app(client: Client):
     app.router.add_post('/api/power-off', power_off)
     app.router.add_post('/api/update/check', update_check)
     app.router.add_post('/api/update/install', update_install)
+    # 工具箱（科学计算、英语词典、课程表、汇率、世界时钟、吃药提醒；来自 fubin0478/thinksmart-view）
+    toolbox.register(app, client._hub_http)
+    app.router.add_get('/study_data.json', lambda _r: web.FileResponse(WEB / 'v2' / 'tools' / 'study_data.json'))
     app.router.add_static('/static/', WEB)
 
     async def revalidate(request, response):

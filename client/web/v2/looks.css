@@ -1165,3 +1165,13 @@ body.mic-off .mic, body.mic-off .da-mic { opacity: .4; filter: grayscale(.6); }
 }
 
 body:has(.door-view:not([hidden])) .toast { z-index: 80; }   /* 门口画面上点「再看一分钟」出错时也看得见 */
+
+/* 工具箱（tools/index.html，来自 fubin0478/thinksmart-view）：全屏框，盖在设置、工作台上面，待机页、闹钟在它上面 */
+.tools-ov { position: fixed; inset: 0; z-index: 24; background: var(--bg0); }
+.tools-ov[hidden] { display: none; }
+.tools-ov iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+.try-focus + .try-focus { margin-left: 10px; }
+.d-two { display: flex; gap: 12px; flex: none; }
+.d-two .d-focus { flex: 1 1 0; min-width: 0; }
+.dash-pane[data-dp="plan"] .dp-left .d-two { grid-column: 1 / -1; }
+.dash-pane[data-dp="plan"] .dp-left .d-two .d-focus { grid-column: auto; }

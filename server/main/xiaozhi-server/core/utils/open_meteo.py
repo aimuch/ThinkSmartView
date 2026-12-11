@@ -297,7 +297,8 @@ def brief(place: dict, fc: dict, air: dict = None) -> dict:
     code = cur.get("weather_code")
     pm = ((air or {}).get("current") or {}).get("pm2_5")
     return {"place": place["name"], "temp": cur.get("temperature_2m"), "feels": cur.get("apparent_temperature"),
-            "text": WMO.get(code, ""), "icon": ICONS.get(code, ""), "humidity": cur.get("relative_humidity_2m"),
+            "text": WMO.get(code, ""), "icon": ICONS.get(code, ""), "code": code, "is_day": cur.get("is_day"),
+            "humidity": cur.get("relative_humidity_2m"),
             "pm25": pm, "air": pm25_level(pm) if pm is not None else None, "today": day(0), "tomorrow": day(1)}
 
 
@@ -345,7 +346,8 @@ def detail(place: dict, fc: dict, air: dict = None) -> dict:
             continue
         code = (hourly.get("weather_code") or [None] * (i + 1))[i]
         hours.append({"hour": at.hour, "temp": (hourly.get("temperature_2m") or [None] * (i + 1))[i],
-                      "rain": (hourly.get("precipitation_probability") or [None] * (i + 1))[i], "icon": ICONS.get(code, "")})
+                      "rain": (hourly.get("precipitation_probability") or [None] * (i + 1))[i], "icon": ICONS.get(code, ""),
+                      "code": code, "at": at.isoformat()})
         if len(hours) == 24:
             break
     try:
@@ -358,7 +360,7 @@ def detail(place: dict, fc: dict, air: dict = None) -> dict:
         d = datetime.date.fromisoformat(iso)
         label = {0: "今天", 1: "明天"}.get((d - today).days) or f"周{WEEKDAYS[d.weekday()]}"
         code = at("weather_code")
-        days.append({"label": label, "date": f"{d.month}/{d.day}", "icon": ICONS.get(code, ""), "text": WMO.get(code, ""),
+        days.append({"label": label, "date": f"{d.month}/{d.day}", "iso": iso, "code": code, "icon": ICONS.get(code, ""), "text": WMO.get(code, ""),
                      "min": at("temperature_2m_min"), "max": at("temperature_2m_max"),
                      "rain": at("precipitation_probability_max")})
     first = lambda k: ((daily.get(k) or [None]) + [None])[0]
@@ -378,4 +380,4 @@ def detail(place: dict, fc: dict, air: dict = None) -> dict:
             "text": WMO.get(code, ""), "icon": ICONS.get(code, ""), "humidity": cur.get("relative_humidity_2m"),
             "wind": f"{wind_dir(cur.get('wind_direction_10m'))} {wind_level(cur.get('wind_speed_10m'))} 级".strip(),
             "sunrise": hm(first("sunrise")), "sunset": hm(first("sunset")), "uv": first("uv_index_max"),
-            "hours": hours, "days": days, "air": items}
+            "hours": hours, "days": days, "air": items, "utc_offset": fc.get("utc_offset_seconds")}
