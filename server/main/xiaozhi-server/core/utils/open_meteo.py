@@ -297,8 +297,7 @@ def brief(place: dict, fc: dict, air: dict = None) -> dict:
     code = cur.get("weather_code")
     pm = ((air or {}).get("current") or {}).get("pm2_5")
     return {"place": place["name"], "temp": cur.get("temperature_2m"), "feels": cur.get("apparent_temperature"),
-            "text": WMO.get(code, ""), "icon": ICONS.get(code, ""), "code": code, "is_day": cur.get("is_day"),
-            "humidity": cur.get("relative_humidity_2m"),
+            "text": WMO.get(code, ""), "icon": ICONS.get(code, ""), "humidity": cur.get("relative_humidity_2m"),
             "pm25": pm, "air": pm25_level(pm) if pm is not None else None, "today": day(0), "tomorrow": day(1)}
 
 
@@ -377,7 +376,8 @@ def detail(place: dict, fc: dict, air: dict = None) -> dict:
                       "level": air_level(v, tops)})
     code = cur.get("weather_code")
     return {"place": place["name"], "temp": cur.get("temperature_2m"), "feels": cur.get("apparent_temperature"),
-            "text": WMO.get(code, ""), "icon": ICONS.get(code, ""), "humidity": cur.get("relative_humidity_2m"),
+            "text": WMO.get(code, ""), "icon": ICONS.get(code, ""), "code": code, "is_day": cur.get("is_day"),
+            "humidity": cur.get("relative_humidity_2m"),
             "wind": f"{wind_dir(cur.get('wind_direction_10m'))} {wind_level(cur.get('wind_speed_10m'))} 级".strip(),
             "sunrise": hm(first("sunrise")), "sunset": hm(first("sunset")), "uv": first("uv_index_max"),
             "hours": hours, "days": days, "air": items, "utc_offset": fc.get("utc_offset_seconds")}

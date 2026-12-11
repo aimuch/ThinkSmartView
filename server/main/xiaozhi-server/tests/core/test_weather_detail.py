@@ -37,3 +37,16 @@ def test_air_levels():
     assert om.air_level(10, (35, 75, 115, 150, 250)) == "优"
     assert om.air_level(120, (35, 75, 115, 150, 250)) == "中度污染"
     assert om.air_level(999, (35, 75, 115, 150, 250)) == "严重污染"
+
+
+def test_detail_carries_codes_and_offset_for_the_world_clock():
+    """世界时钟（客户端 toolbox.py）要原始天气代码、是不是白天、UTC 偏移，自己挑图标、换算时间。"""
+    from core.utils import open_meteo
+    fc = {"utc_offset_seconds": 3600,
+          "current": {"time": "2026-12-11T10:00", "temperature_2m": 5, "weather_code": 61, "is_day": 1},
+          "hourly": {"time": ["2026-12-11T10:00"], "temperature_2m": [5], "weather_code": [3], "precipitation_probability": [40]},
+          "daily": {"time": ["2026-12-11"], "weather_code": [61], "temperature_2m_min": [1], "temperature_2m_max": [7]}}
+    d = open_meteo.detail({"name": "伦敦", "latitude": 51.5, "longitude": -0.1}, fc)
+    assert d["code"] == 61 and d["is_day"] == 1 and d["utc_offset"] == 3600
+    assert d["hours"][0]["code"] == 3 and d["hours"][0]["at"] == "2026-12-11T10:00:00"
+    assert d["days"][0]["iso"] == "2026-12-11" and d["days"][0]["code"] == 61
