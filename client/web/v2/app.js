@@ -2896,7 +2896,9 @@ $('perfClose').addEventListener('click', () => openPerf(false));
 /* ---- events from the client ---- */
 const handlers = {
   quiet(q) { ui.quiet = q; if (ui.status) ui.status.quiet = q; renderQuiet(); },
+  auto_update(d) { ui.autoUpdate = !!(d && d.enabled); $('autoUpdSwitch').setAttribute('aria-checked', String(ui.autoUpdate)); },
   snapshot(s) {
+    ui.autoUpdate = !!s.auto_update; $('autoUpdSwitch').setAttribute('aria-checked', String(ui.autoUpdate));
     if (ui.build && s.build && s.build !== ui.build) return location.reload();   // client restarted (deployed)
     if (!ui.build && !DEMO) setTimeout(() => {   // 第一份状态画完后，把屏幕上实际显示的记到设备日志（排查屏幕不动用）
       try {
@@ -3364,3 +3366,13 @@ $('ncTest').addEventListener('click', () => ncRun(true));
 $('ncSave').addEventListener('click', () => ncRun(false));
 document.addEventListener('click', e => { if (e.target.closest('#setNav button[data-pane="net"]')) ncLoad(); }, true);
 ncLoad();
+
+// 凌晨自动更新（来自 fubin0478/thinksmart-view）：客户端在 3:30–4:30 空闲时替你点「更新」
+$('autoUpdSwitch').addEventListener('click', async () => {
+  const on = !ui.autoUpdate;
+  ui.autoUpdate = on; $('autoUpdSwitch').setAttribute('aria-checked', String(on));
+  if (DEMO !== null) return;
+  const r = await postJson('/api/update/auto', { enabled: on });
+  if (!r.ok) { toast(r.error || '没改成', 'error'); ui.autoUpdate = !on; $('autoUpdSwitch').setAttribute('aria-checked', String(!on)); }
+  else toast(on ? '好的，凌晨有新版本会自己装上' : '不自动更新了');
+});

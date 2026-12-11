@@ -74,6 +74,7 @@ DEFAULTS = {
     'standby': {'enabled': True, 'minutes': 2, 'album': True, 'source': 'hub', 'albums': None, 'style': 'corner',
                 'interval': 15, 'order': 'shuffle', 'night': 'clock', 'updated': 0},
     'gentle_wake': {'enabled': False, 'minutes': 10, 'birds': True},   # 温柔叫醒 (gentle.py)
+    'auto_update': False,   # 凌晨自动更新（来自 fubin0478/thinksmart-view）：03:30-04:30 空闲时装检查到的新版本
     'scenes': [],         # 场景口令 (daily.py): [{'name': '我出门了', 'steps': '…'}]
     'tasks': [],          # 定时任务: [{'id', 'time': 'HH:MM', 'days': 'daily'|'workdays'|'weekend'|'once', 'prompt'}]
     'alerts': {'leak': True, 'door_night': False, 'rack': False},   # 主动告警：米家传感器、机柜（接入网关的 rack_status）

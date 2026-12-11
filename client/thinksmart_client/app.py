@@ -4136,10 +4136,32 @@ class Client:
                     self.alarms.tidy(now)
                     if (len(self.alarms.items), len(self.alarms.missed)) != before:
                         self.publish_alarms()
+                    self._auto_update_tick(now)
                 await self._alarm_tick(now)
             except Exception:
                 log.exception('alarm scheduler')
             await asyncio.sleep(1)
+
+    def _auto_update_tick(self, now):
+        """凌晨自动更新（设置 → 系统 → 软件更新）：每晚最多请求一次。"""
+        if not self.cfg.get('auto_update'):
+            return
+        t = datetime.datetime.fromtimestamp(now)
+        if getattr(self, '_auto_update_day', None) == t.date():
+            return
+        playing = bool(self.media and (self.media.view() or {}).get('playing'))
+        idle = self.state == 'idle' and self.ring is None and not playing and not self.uploading
+        want = update.nightly_request(update.read(), t.hour * 60 + t.minute, idle)
+        if want:
+            self._auto_update_day = t.date()
+            log.info('auto update at night: client %s system %s', *want)
+            update.request('install', *want)
+
+    def set_auto_update(self, enabled):
+        self.cfg['auto_update'] = bool(enabled)
+        config.save(auto_update=bool(enabled))
+        self.events.publish('auto_update', {'enabled': bool(enabled)})
+        return bool(enabled)
 
     async def _alarm_tick(self, now):
         synced = alarms.clock_synced()

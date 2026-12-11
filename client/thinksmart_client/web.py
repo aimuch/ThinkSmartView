@@ -83,7 +83,7 @@ def make_app(client: Client):
         client.events.queues.add(q)
         try:
             q.put_nowait(('snapshot', {**client.snapshot(), 'build': BUILD, 'version': __version__,
-                                       'update': update.read()}))
+                                       'update': update.read(), 'auto_update': bool(client.cfg.get('auto_update'))}))
             while True:
                 try:
                     event, data = await asyncio.wait_for(q.get(), timeout=15)
@@ -135,6 +135,10 @@ def make_app(client: Client):
         except ValueError as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         return web.json_response({'ok': True, 'screen_off': value})
+
+    async def auto_update_set(request):
+        body = await request.json()
+        return web.json_response({'ok': True, 'enabled': client.set_auto_update(bool(body.get('enabled')))})
 
     async def net_cfg(request):
         """设置 → 网络 → DNS 和代理：GET 现在的；POST {action: set-dns|test-dns|set-proxy|test-proxy, ...}。"""
@@ -539,6 +543,7 @@ def make_app(client: Client):
     app.router.add_post('/api/brightness', brightness)
     app.router.add_post('/api/screen-off', screen_off)
     app.router.add_post('/api/screen-black', screen_black)
+    app.router.add_post('/api/update/auto', auto_update_set)
     app.router.add_get('/api/net-cfg', net_cfg)
     app.router.add_post('/api/net-cfg', net_cfg)
     app.router.add_get('/api/screen-light', screen_light)
