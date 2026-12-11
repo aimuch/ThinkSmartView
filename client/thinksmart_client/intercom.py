@@ -124,6 +124,9 @@ def make_tracks(intercom):
         async def recv(self):
             if self.proc is None and not self.dead:
                 try:
+                    from . import camera
+                    await camera.bridge_hold()          # 摄像头桥用时才开（camera.py）
+                    self.bridge = True
                     self.proc = await asyncio.create_subprocess_exec(
                         'ffmpeg', '-v', 'error', '-use_wallclock_as_timestamps', '1', '-f', 'v4l2', '-i', CAMERA,
                         '-vf', self.filter, '-pix_fmt', 'yuv420p', '-f', 'rawvideo', '-',
@@ -156,6 +159,10 @@ def make_tracks(intercom):
             super().stop()
             if self.proc and self.proc.returncode is None:
                 self.proc.kill()
+            if getattr(self, 'bridge', False):
+                from . import camera
+                self.bridge = False
+                camera.bridge_release()
 
     class MicTrack(MediaStreamTrack):
         kind = 'audio'

@@ -25,6 +25,8 @@ systemctl enable thinksmart-gpu-watchdog.service screen-wake.service thinksmart-
     thinksmart-update-check.timer thinksmart-update-request.path thinksmart-update-boot.service \
     thinksmart-storage-maint.timer thinksmart-oom-protect.timer
 systemctl start thinksmart-storage-maint.timer thinksmart-oom-protect.timer >/dev/null 2>&1 || true
+# 摄像头桥用时才开（客户端 0.1.728 起由它启动、用完一分钟后停）：开机不再自动开，省 80 多 MB 内存
+systemctl disable thinksmart-camera.service >/dev/null 2>&1 || true
 # reenable: its WantedBy moved from multi-user.target to sysinit.target
 systemctl reenable thinksmart-ssh-hostkeys.service
 # reenable: thinksmart-mic gained WantedBy=pipewire-pulse.service, so it comes back whenever

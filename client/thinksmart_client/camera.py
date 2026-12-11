@@ -6,6 +6,10 @@
 - 整图：每秒 2 张、1280×720（不镜像），原子地覆盖同一个文件；按「拍」时取最新那张，不用重开摄像头。
 两路都先按屏幕方向转正：摄像头在横屏（ROTATION=90，放在支架上）时是正的，竖屏要顺时针转 90°。
 没人看预览、也没在拍时，几秒后关掉 ffmpeg（摄像头跟着关）。
+
+摄像头桥（系统层的 thinksmart-camera.service，tscam-bridge：libcamera → /dev/video10）也只在要用时才开（2026-12-11）：
+它常驻时什么都不拍也占 80 多 MB 内存。拍照问、学习陪伴、视频对讲要画面前 bridge_hold() 先把它开起来，
+都用完一分钟后 bridge_release() 把它关掉；客户端启动时它要是开着又没人用，也一分钟后关。
 """
 
 import asyncio
@@ -26,6 +30,62 @@ IDLE_STOP = 4.0          # 秒：没人用之后多久关
 PREVIEW_MAX = 120.0      # 秒：一次实时画面最多看这么久（页面忘了断开也不会一直开着摄像头）
 STILL_FRESH = 1.5        # 秒：整图比这旧就再等一张
 SOI, EOI = b'\xff\xd8', b'\xff\xd9'
+BRIDGE_UNIT = 'thinksmart-camera.service'
+BRIDGE_IDLE = 60.0       # 秒：都不用以后多久关掉摄像头桥
+BRIDGE_WARM = 2.0        # 秒：刚开的桥给 libcamera 一点时间出第一帧
+_bridge = {'users': 0, 'stopper': None, 'lock': None}
+
+
+async def _systemctl(*args):
+    try:
+        p = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(p.communicate(), 15)
+        return p.returncode, out.decode().strip()
+    except (OSError, asyncio.TimeoutError):
+        return 1, ''
+
+
+async def bridge_hold():
+    """要用摄像头了：桥没开就开起来（sudo -n systemctl start），等它能出画面。"""
+    if _bridge['lock'] is None:
+        _bridge['lock'] = asyncio.Lock()
+    async with _bridge['lock']:
+        _bridge['users'] += 1
+        if _bridge['stopper']:
+            _bridge['stopper'].cancel()
+            _bridge['stopper'] = None
+        rc, state = await _systemctl('systemctl', 'is-active', BRIDGE_UNIT)
+        if state != 'active':
+            rc, _ = await _systemctl('sudo', '-n', 'systemctl', 'start', BRIDGE_UNIT)
+            log.info('camera bridge started (%s)', 'ok' if rc == 0 else f'failed {rc}')
+            await asyncio.sleep(BRIDGE_WARM)
+
+
+def bridge_release(delay=BRIDGE_IDLE):
+    """用完了：都不用以后 delay 秒关掉桥。"""
+    _bridge['users'] = max(0, _bridge['users'] - 1)
+    if _bridge['users'] or _bridge['stopper']:
+        return
+
+    async def stop():
+        await asyncio.sleep(delay)
+        _bridge['stopper'] = None
+        if _bridge['users'] == 0:
+            rc, state = await _systemctl('systemctl', 'is-active', BRIDGE_UNIT)
+            if state == 'active':
+                await _systemctl('sudo', '-n', 'systemctl', 'stop', BRIDGE_UNIT)
+                log.info('camera bridge stopped (nobody uses the camera)')
+    try:
+        _bridge['stopper'] = asyncio.get_running_loop().create_task(stop())
+    except RuntimeError:
+        pass
+
+
+def bridge_idle_at_start():
+    """客户端启动时：桥开着（开机自动开的、上次没关）又没人用，一分钟后关。"""
+    if DEVICE.exists():
+        _bridge['users'] += 1
+        bridge_release()
 
 
 def available():
@@ -77,6 +137,9 @@ class Camera:
         STILL.parent.mkdir(parents=True, exist_ok=True)
         STILL.unlink(missing_ok=True)
         self.stopping = False
+        if not getattr(self, 'bridge_held', False):
+            await bridge_hold()
+            self.bridge_held = True
         self.proc = await asyncio.create_subprocess_exec(*ffmpeg_args(self.rotation()), stdout=asyncio.subprocess.PIPE,
                                                          stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL)
         log.info('camera on (ffmpeg %s, rotation %s)', self.proc.pid, self.rotation())
@@ -112,6 +175,9 @@ class Camera:
                 self.stopping = True
                 self.proc.terminate()
                 self.frame = None
+            if self.users == 0 and getattr(self, 'bridge_held', False):
+                self.bridge_held = False
+                bridge_release()
         self._stopper = asyncio.create_task(stop())
 
     async def acquire(self):

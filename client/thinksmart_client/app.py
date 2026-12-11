@@ -2394,6 +2394,7 @@ class Client:
         bg.forever(self._dark_loop)
         bg.forever(self._offline_clips_loop)
         bg.forever(self._health_loop)
+        camera.bridge_idle_at_start()     # 摄像头桥开着又没人用：一分钟后关（用时才开，camera.py）
         await self.bt.start()
         self.hub_node.start()
         bg.forever(self._bluetooth_loop)

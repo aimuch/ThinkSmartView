@@ -203,7 +203,8 @@ camera() {
     # libcamera applications as the owner: the software ISP allocates through /dev/udmabuf
     usermod -aG video $U
     systemctl daemon-reload
-    systemctl enable thinksmart-camera.service
+    # not enabled: the voice client starts it when a feature needs the camera and stops it a minute later
+    systemctl disable thinksmart-camera.service 2>/dev/null || true
     sync
     echo "installed; reboot to load the new DTB, then: cam -l; v4l2-ctl -d /dev/video10 --all"
 }

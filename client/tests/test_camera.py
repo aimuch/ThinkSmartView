@@ -62,3 +62,34 @@ def test_preview_releases_the_camera_when_closed(monkeypatch):
         await gen.aclose()
         assert cam.users == 0
     asyncio.run(run())
+
+
+def test_bridge_starts_on_use_and_stops_a_while_after(monkeypatch):
+    """摄像头桥用时才开：第一个用的把它开起来，第二个不重开；都用完 BRIDGE_IDLE 秒后关。"""
+    import asyncio
+    calls, state = [], {'active': False}
+
+    async def fake(*args):
+        calls.append(args)
+        if args[:2] == ('systemctl', 'is-active'):
+            return 0, 'active' if state['active'] else 'inactive'
+        if 'start' in args:
+            state['active'] = True
+        if 'stop' in args:
+            state['active'] = False
+        return 0, ''
+    monkeypatch.setattr(camera, '_systemctl', fake)
+    monkeypatch.setattr(camera, 'BRIDGE_WARM', 0)
+    monkeypatch.setattr(camera, '_bridge', {'users': 0, 'stopper': None, 'lock': None})
+
+    async def run():
+        await camera.bridge_hold()
+        await camera.bridge_hold()
+        assert sum('start' in c for c in calls) == 1
+        camera.bridge_release(0.05)
+        await asyncio.sleep(0.1)
+        assert state['active']                       # 还有一个在用
+        camera.bridge_release(0.05)
+        await asyncio.sleep(0.1)
+        assert not state['active']
+    asyncio.run(run())
