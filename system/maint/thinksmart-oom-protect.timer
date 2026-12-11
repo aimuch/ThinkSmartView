@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic OOM priority guard: audio, voice client and blanker last, browser renderers first (from fubin0478/thinksmart-view)
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=15min
+AccuracySec=2min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

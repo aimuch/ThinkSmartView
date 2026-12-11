@@ -1,0 +1,12 @@
+[Unit]
+Description=ThinkSmart View weekly eMMC storage & cache maintenance (from fubin0478/thinksmart-view)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=120
+ExecStart=/usr/local/sbin/thinksmart-storage-maint prune
+# 告诉 eMMC 哪些块空着（长期写不慢下来）
+ExecStartPost=-/sbin/fstrim -v /

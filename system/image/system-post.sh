@@ -22,7 +22,9 @@ else
 fi
 systemctl daemon-reload
 systemctl enable thinksmart-gpu-watchdog.service screen-wake.service thinksmart-zram.service thinksmart-usb-net.service \
-    thinksmart-update-check.timer thinksmart-update-request.path thinksmart-update-boot.service
+    thinksmart-update-check.timer thinksmart-update-request.path thinksmart-update-boot.service \
+    thinksmart-storage-maint.timer thinksmart-oom-protect.timer
+systemctl start thinksmart-storage-maint.timer thinksmart-oom-protect.timer >/dev/null 2>&1 || true
 # reenable: its WantedBy moved from multi-user.target to sysinit.target
 systemctl reenable thinksmart-ssh-hostkeys.service
 # reenable: thinksmart-mic gained WantedBy=pipewire-pulse.service, so it comes back whenever
