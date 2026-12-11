@@ -17,6 +17,7 @@ for and join Wi-Fi networks through window.webkit.messageHandlers.thinksmart.
 """
 import json
 import os
+import signal
 import re
 import socket
 import subprocess
@@ -408,6 +409,56 @@ def serve_screenshots(rotation):
     threading.Thread(target=loop, name='screenshots', daemon=True).start()
 
 
+# 夜里浏览器内存自愈（来自 fubin0478/thinksmart-view）：页面进程开久了会越占越多；03:30-05:00 屏幕熄着、它超过 420 MB 时
+# 静悄悄结束它（web-process-terminated 两秒后重新打开页面），一天最多一次。
+NIGHT_RECYCLE_MB = 420
+NIGHT_RECYCLE_WINDOW = ((3, 30), (5, 0))
+NIGHT_RECYCLE_CHECK = 300
+_night = {'last': 0.0}
+
+
+def _web_processes():
+    """这个外壳开的页面进程：[(pid, RSS KB)]。"""
+    out = []
+    me = str(os.getpid())
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f'/proc/{pid}/status') as f:
+                st = dict(line.split(':', 1) for line in f if ':' in line)
+            if st.get('Name', '').strip() == 'WebKitWebProces' and st.get('PPid', '').strip() == me:
+                out.append((int(pid), int(st.get('VmRSS', '0 kB').split()[0])))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def _screen_dark():
+    try:
+        rt = os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
+        with open(os.path.join(rt, 'thinksmart-screen-state.json')) as f:
+            return bool(json.load(f).get('blanked'))
+    except (OSError, ValueError):
+        return False
+
+
+def night_recycle():
+    import time as _t
+    hm = _t.localtime()[3:5]
+    if NIGHT_RECYCLE_WINDOW[0] <= hm < NIGHT_RECYCLE_WINDOW[1] and _screen_dark() and _t.time() - _night['last'] > 23 * 3600:
+        for pid, rss in _web_processes():
+            if rss >= NIGHT_RECYCLE_MB * 1024:
+                _night['last'] = _t.time()
+                print(f'thinksmart-kiosk: night: page process {pid} uses {rss // 1024} MB, recycling it', flush=True)
+                try:
+                    os.kill(pid, signal.SIGCONT)
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    pass
+    return True
+
+
 def main():
     conf = read_conf()
     url = conf.get('URL', '')
@@ -595,6 +646,7 @@ def main():
     # (The field, not event.get_pointer_emulated(): that flag is lost in the copy Python gets.)
     view.connect('touch-event', lambda _view, event: not event.touch.emulating_pointer)
     GLib.timeout_add_seconds(RETRY_SECONDS, check_target)
+    GLib.timeout_add_seconds(NIGHT_RECYCLE_CHECK, night_recycle)
 
     window = Gtk.Window(title='ThinkSmart Kiosk')
     css = Gtk.CssProvider()

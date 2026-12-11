@@ -3396,7 +3396,7 @@ async function renderServices() {
   $('svcList').innerHTML = d.items.sort((a, b) => b.mem - a.mem).map(x => `<div class="svc-row${x.on ? '' : ' off'}">
       <span class="svc-tx"><b>${esc(x.name)}</b><small>${esc(x.desc)}</small></span>
       <span class="svc-bar"><i style="transform:scaleX(${(x.mem / max).toFixed(3)})"></i></span>
-      <span class="svc-mem">${x.on ? svcMb(x.mem) : '没开'}</span></div>`).join('');
+      <span class="svc-mem">${x.ctl ? `<button class="switch" role="switch" data-svc="${x.ctl}" aria-checked="${x.on}"><i></i></button>` : x.on ? svcMb(x.mem) : esc(x.note || '没开')}</span></div>`).join('');
 }
 $('svcBtn').addEventListener('click', () => {
   const open = $('svcList').hidden;
@@ -3474,3 +3474,14 @@ function showMsgQr() {
 }
 $('msgQrBtn').addEventListener('click', showMsgQr);
 $('qrOpts').addEventListener('click', e => { const b = e.target.closest('[data-mq]'); if (b) { msgOut = b.dataset.mq === '1'; showMsgQr(); } });
+$('svcList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-svc]');
+  if (!b || DEMO !== null) return;
+  if (b.dataset.svc === 'airplay') {
+    const on = b.getAttribute('aria-checked') !== 'true';
+    b.setAttribute('aria-checked', String(on));
+    const r = await postJson('/api/airplay', { enabled: on });
+    if (!r.ok) toast(r.error || '没改成（先在「网络 → AirPlay」里装好）', 'error');
+    setTimeout(renderServices, 1500);
+  }
+});

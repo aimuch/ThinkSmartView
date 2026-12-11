@@ -1201,3 +1201,4 @@ body:has(.door-view:not([hidden])) .toast { z-index: 80; }   /* 门口画面上�
 @media (orientation: portrait) { .svc-row { grid-template-columns: minmax(0, 1fr) 120px 72px; } }
 .tutor-ov.port iframe { width: 100vh; height: 100vw; transform-origin: 0 0; transform: translateY(100vh) rotate(-90deg); }
 .na.days { cursor: pointer; } .na.days.hot, .d-tl.hot b { color: #f59e0b; }
+.svc-mem .switch { margin-left: auto; }

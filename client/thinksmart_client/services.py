@@ -58,14 +58,21 @@ def view():
     items, total = [], 0
     for unit, kind, name, desc in UNITS:
         p = _show(kind, unit)
-        if p.get('LoadState') in (None, 'not-found'):
+        if p.get('LoadState') in (None, 'not-found') and unit != 'shairport-sync':
             continue
+        if p.get('LoadState') in (None, 'not-found'):
+            p = {'ActiveState': 'inactive'}
         mem = int(p['MemoryCurrent']) if (p.get('MemoryCurrent') or '').isdigit() else 0
         if unit == 'thinksmart-kiosk':
             mem += _rss({'WebKitWebProces', 'WebKitNetworkPr', 'weston'})
         on = p.get('ActiveState') == 'active'
         total += mem if on else 0
-        items.append({'unit': unit, 'name': name, 'desc': desc, 'on': on, 'mem': mem if on else 0})
+        item = {'unit': unit, 'name': name, 'desc': desc, 'on': on, 'mem': mem if on else 0}
+        if unit == 'thinksmart-camera':
+            item['note'] = '用时才开'           # 客户端要画面时开、用完一分钟关（camera.py）
+        if unit == 'shairport-sync':
+            item['ctl'] = 'airplay'             # 这一页直接开关（同「网络 → AirPlay」）
+        items.append(item)
     try:
         with open('/proc/meminfo') as f:
             info = {line.split(':')[0]: int(line.split()[1]) * 1024 for line in f}

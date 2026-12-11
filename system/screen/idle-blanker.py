@@ -144,14 +144,24 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+# 自动亮度曲线（来自 fubin0478/thinksmart-view，按这块屏实测：约 4 lux → 70%，15 lux 以上 → 100%）：房间亮度 → 屏幕百分比，
+# 两点之间按 lux 的对数插值。以前自动最低 93%，关灯的屋子里屏幕也很刺眼。
+AUTO_CURVE = ((0.1, 0), (0.35, 25), (1.0, 45), (4.0, 70), (15.0, 100))
+
+
+def lux_to_level(lux):
+    lux = max(0.0, float(lux))
+    if lux <= AUTO_CURVE[0][0]:
+        return float(AUTO_CURVE[0][1])
+    for (x0, y0), (x1, y1) in zip(AUTO_CURVE, AUTO_CURVE[1:]):
+        if lux <= x1:
+            return y0 + (y1 - y0) * (math.log10(lux) - math.log10(x0)) / (math.log10(x1) - math.log10(x0))
+    return float(AUTO_CURVE[-1][1])
+
+
 def lux_to_brightness(lux):
-    """Map ambient lux to backlight level (log scale)."""
-    if lux <= 0:
-        return MIN_BRIGHTNESS
-    # log10(1)=0 → min, log10(3000)≈3.47 → max
-    ratio = math.log10(max(1.0, lux)) / math.log10(3000.0)
-    raw = MIN_BRIGHTNESS + int((MAX_BRIGHTNESS - MIN_BRIGHTNESS) * min(1.0, ratio))
-    return max(MIN_BRIGHTNESS, min(MAX_BRIGHTNESS, raw))
+    """Map ambient lux to backlight level along AUTO_CURVE (0% = MANUAL_MIN, the user's own darkest)."""
+    return manual_brightness(lux_to_level(lux))
 
 
 def manual_brightness(percent):

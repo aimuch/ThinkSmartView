@@ -289,3 +289,14 @@ def test_black_waits_while_a_conversation_holds_the_screen(blanker):
 def test_a_black_request_from_before_the_blanker_started_is_ignored(blanker):
     blanker.hint(hold=False, idle=60, black=7)
     assert not blanker.blanked_at(0, 0.8)
+
+
+def test_auto_brightness_curve():
+    """自动亮度（曲线来自 fubin0478/thinksmart-view）：关灯的屋子里暗下来，约 4 lux 七成，15 lux 以上最亮。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('ib_curve', SCRIPT)
+    ib = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ib)
+    pct = lambda lux: (ib.lux_to_brightness(lux) - ib.MANUAL_MIN) / (ib.MAX_BRIGHTNESS - ib.MANUAL_MIN) * 100
+    assert pct(0) == 0 and round(pct(4)) == 70 and pct(15) == 100 and pct(1000) == 100
+    assert pct(0.35) < pct(1) < pct(4)
