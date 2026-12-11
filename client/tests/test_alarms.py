@@ -812,3 +812,12 @@ async def test_wake_word_stops_a_preview(tmp_path, monkeypatch):
     await asyncio.sleep(0.05)
     await c.wake('voice')
     assert c.preview is None and sp.volume == 40 and c.state == 'listening'
+
+
+def test_workdays_follow_the_national_holiday_schedule():
+    """工作日闹钟按国家放假安排（cn_workday）：国庆放假不响，调休上班的周六响。"""
+    import datetime
+    from thinksmart_client import alarms as A
+    rule = {'type': 'workdays'}
+    assert A.next_time(rule, '07:00', datetime.datetime(2026, 9, 30, 8, 0)) == datetime.datetime(2026, 10, 8, 7, 0)
+    assert A.next_time(rule, '07:00', datetime.datetime(2026, 2, 13, 8, 0)) == datetime.datetime(2026, 2, 14, 7, 0)

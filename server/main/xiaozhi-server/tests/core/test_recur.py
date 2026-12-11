@@ -51,3 +51,11 @@ def test_end_rules_and_text():
     assert recur.first_due({"freq": "monthly", "monthday": 15}, D(2026, 11, 16)) == D(2026, 12, 15)
     with pytest.raises(ValueError):
         recur.normalize({"freq": "weekly"})
+
+
+def test_workdays_follow_the_national_holiday_schedule():
+    """工作日按国家放假安排（cn_workday，lunar_python 的表）：国庆放假跳过，调休上班的周六算。"""
+    from core.utils import recur
+    rule = {"freq": "workdays"}
+    assert recur.next_due(rule, dt.date(2026, 9, 30)) == dt.date(2026, 10, 8)   # 10-1～10-7 放假
+    assert recur.next_due(rule, dt.date(2026, 2, 13)) == dt.date(2026, 2, 14)   # 周六调休上班

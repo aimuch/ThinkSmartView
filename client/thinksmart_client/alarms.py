@@ -29,7 +29,7 @@ import time
 
 import numpy as np
 
-from . import opus
+from . import cn_workday, opus
 from .fileio import write_atomic  # noqa: F401  (others call alarms.write_atomic)
 from .audio import OUT_RATE
 
@@ -96,8 +96,8 @@ def _on_day(rule, date):
     kind = rule['type']
     if kind == 'daily':
         return True
-    if kind == 'workdays':
-        return date.isoweekday() <= 5
+    if kind == 'workdays':      # 按国家放假安排：法定假日不响，调休上班的周末响
+        return cn_workday.is_workday(date)
     if kind == 'weekly':
         return date.isoweekday() in rule['days']
     return False
@@ -172,7 +172,7 @@ def describe_repeat(rule):
     if kind == 'daily':
         return '每天'
     if kind == 'workdays':
-        return '每个工作日（周一到周五）'
+        return '每个工作日（按国家放假安排：放假不响，调休上班的周末响）'
     if kind == 'weekly':
         return '每周' + '、'.join(WEEKDAY[d - 1] for d in rule['days'])
     return f"每月 {rule['day']} 号" + ('（没有这一天的月份在最后一天）' if rule['day'] > 28 else '')

@@ -2,7 +2,7 @@
 
 规则 {"freq", "interval", ...}：
 - daily：每 interval 天
-- workdays：周一到周五（没有法定调休的数据：调休上班的周六日不算，放假的工作日照算）
+- workdays：按国家放假安排的工作日（core/utils/cn_workday.py：法定假日不算，调休上班的周末算；表里没有的年份按周一到周五）
 - weekly：每 interval 周的 days（1=周一 … 7=周日，可多个）
 - monthly：每 interval 个月的 monthday 号（-1 = 最后一天；比月份长的号落在月底），或 nth = [第几个(1-4，-1 = 最后一个), 周几]
 - yearly：每 interval 年的 month 月 day 日（2 月 29 日在平年落在 28 日）
@@ -11,6 +11,8 @@
 """
 import calendar
 import datetime
+
+from core.utils import cn_workday
 
 FREQS = ("daily", "workdays", "weekly", "monthly", "yearly", "lunar")
 WEEK = "一二三四五六日"
@@ -119,7 +121,7 @@ def next_due(rule, current: datetime.date, done_count: int = 1):
         nxt = current + datetime.timedelta(days=n)
     elif f == "workdays":
         nxt = current + datetime.timedelta(days=1)
-        while nxt.isoweekday() > 5:
+        while not cn_workday.is_workday(nxt):
             nxt += datetime.timedelta(days=1)
     elif f == "weekly":
         anchor = current - datetime.timedelta(days=current.isoweekday() - 1)

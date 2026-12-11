@@ -17,8 +17,10 @@ import datetime
 import re
 import secrets
 
+from . import cn_workday
+
 TIME = re.compile(r'^([01]\d|2[0-3]):([0-5]\d)$')
-DAYS = {'daily': '每天', 'workdays': '工作日', 'weekend': '周末'}
+DAYS = {'daily': '每天', 'workdays': '工作日', 'weekend': '周末和假日'}
 WEEKDAYS = '一二三四五六日'           # isoweekday 1..7
 WHAT = {'weather': '天气', 'reminders': '闹钟和提醒', 'lists': '待办和清单', 'news': '新闻三条', 'say': '一句话'}
 MAX_ITEMS = 8
@@ -135,7 +137,11 @@ def on_day(days, date):
     weekday = date.isoweekday()
     if isinstance(days, list):
         return weekday in days
-    return days == 'daily' or (days == 'workdays' and weekday <= 5) or (days == 'weekend' and weekday >= 6)
+    if days == 'workdays':      # 按国家放假安排：法定假日不算，调休上班的周末算
+        return cn_workday.is_workday(date)
+    if days == 'weekend':       # 休息日：周末和放假（调休上班的周末不算）
+        return not cn_workday.is_workday(date)
+    return days == 'daily'
 
 
 def about(hhmm):
