@@ -468,6 +468,10 @@ def main():
         key, _, value = item.partition('=')
         if key:
             os.environ[key] = value
+    # CPU painting (WEBKIT_SKIA_ENABLE_CPU_RENDERING) uses half the cores by default (4 of 8 here). Measured on the
+    # study device 2026-12-12: a tab switch until the new frame is on screen took ~220 ms with 2 threads,
+    # ~180 with the default and ~160 with 8; 6 leaves room for the voice client. WEBKIT_ENV can still set it.
+    os.environ.setdefault('WEBKIT_SKIA_CPU_PAINTING_THREADS', '6')
 
     data_dir = os.path.expanduser('~/.local/share/thinksmart-kiosk')
     cache_dir = os.path.expanduser('~/.cache/thinksmart-kiosk')
