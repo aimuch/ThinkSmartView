@@ -6,7 +6,26 @@ import os
 import subprocess
 
 SCRIPT = os.environ.get('TS_NET_CTL_BIN', '/usr/local/sbin/thinksmart-net-ctl')
-ACTIONS = {'status': 10, 'set-dns': 70, 'test-dns': 12, 'set-proxy': 70, 'test-proxy': 20}
+ACTIONS = {'status': 10, 'set-dns': 70, 'test-dns': 12, 'set-proxy': 70, 'test-proxy': 20,
+           'get-timezone': 10, 'set-timezone': 20}   # 时区（上游 issue #15）：系统层 0.2.29 起有
+TZ_MODULE = os.environ.get('TS_TZ_MODULE', '/usr/local/bin/thinksmart_tz.py')
+
+
+def tz_search(query: str, limit: int = 20) -> list:
+    """按城市、国家、中英文名或「UTC+9」「东八区」找时区（系统层的 thinksmart_tz，来自 fubin0478/thinksmart-view）。"""
+    if not os.path.exists(TZ_MODULE):
+        return []
+    import importlib.util
+    mod = tz_search.mod
+    if mod is None:
+        spec = importlib.util.spec_from_file_location('thinksmart_tz', TZ_MODULE)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        tz_search.mod = mod
+    return mod.search_timezones(query or '', limit)
+
+
+tz_search.mod = None
 
 
 def _call(action: str, payload: dict) -> dict:

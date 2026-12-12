@@ -156,7 +156,6 @@ window.openFocus = openFocus;
 handlers.focus = f => { ui.focus = f; renderFocus(); };
 $('fzClose').addEventListener('click', () => openFocus(false));
 $('tryFocus').addEventListener('click', () => openFocus(true));
-$('dFocusBtn').addEventListener('click', () => openFocus(true));
 $('focusPill').addEventListener('click', () => openFocus(true));
 $('fzSounds').addEventListener('click', e => {
   const b = e.target.closest('[data-fs]');
@@ -296,9 +295,10 @@ $('studyDayBtn').addEventListener('click', () => openStudyDay(true));
 let apNameEditing = false;
 function renderAirPlay() {
   const a = ui.airplay;
-  const playing = !!(a && a.enabled && a.playing);
+  const playing = !!(a && a.enabled && (a.playing || a.session));
   document.body.classList.toggle('ap-playing', playing);
-  $('apChipText').textContent = playing ? [a.title, a.artist].filter(Boolean).join(' · ') || `${a.client || '手机'} 正在放` : '';
+  $('apChipText').textContent = playing ? (a.paused ? '已暂停 · ' : '') + ([a.title, a.artist].filter(Boolean).join(' · ') || `${a.client || '手机'} 正在放`) : '';
+  renderApPop(playing);
   if (!a) return;
   $('apCard').hidden = !a.available;
   const ready = a.installed && !a.installing;
@@ -323,14 +323,34 @@ function renderAirPlay() {
   }
   if (!apNameEditing) { $('apName').value = a.custom_name || ''; $('apName').placeholder = a.default_name; }
 }
+function renderApPop(playing) {
+  const a = ui.airplay || {};
+  if (!playing) { $('apPop').hidden = true; return; }
+  $('apPopClient').textContent = `${a.client || '手机'} · AirPlay ${a.paused ? '已暂停' : '正在放'}`;
+  $('apPopTitle').textContent = a.title || '正在放';
+  $('apPopArtist').textContent = a.artist || '';
+  $('apPopLyric').textContent = a.lyric || '';
+  $('apPopPlayIc').innerHTML = a.paused ? '<path d="M8 5l11 7-11 7z"/>' : '<path d="M8 5v14M16 5v14"/>';
+  $('apPopCtl').querySelectorAll('button').forEach(b => { b.disabled = !a.can_control; });
+  $('apPopNote').hidden = !!a.can_control;
+}
 handlers.airplay = a => { ui.airplay = a; renderAirPlay(); };
+$('apPopCtl').addEventListener('click', async e => {
+  const b = e.target.closest('[data-apc]');
+  if (!b || b.disabled) return;
+  const r = await postJson('/api/airplay', { control: b.dataset.apc });
+  if (r.airplay) handlers.airplay(r.airplay);
+  if (!r.ok) toast(r.error || '手机没响应', 'error');
+});
+$('apPopSet').addEventListener('click', () => { $('apPop').hidden = true; setPane('net'); $('settings').classList.add('on'); });
+document.addEventListener('pointerdown', e => { if (!$('apPop').hidden && !e.target.closest('#apPop, #apChip')) $('apPop').hidden = true; }, true);
 async function apPost(body) {
   const r = await postJson('/api/airplay', body);
   if (r.airplay) handlers.airplay(r.airplay);
 }
 $('apSwitch').addEventListener('click', () => apPost({ enabled: !(ui.airplay && ui.airplay.enabled) }));
 $('apInstall').addEventListener('click', () => apPost({ install: true }));
-$('apChip').addEventListener('click', () => { setPane('net'); $('settings').classList.add('on'); });
+$('apChip').addEventListener('click', () => { $('apPop').hidden = !$('apPop').hidden; renderApPop(true); });
 $('apName').addEventListener('focus', () => { apNameEditing = true; });
 $('apName').addEventListener('blur', () => { apNameEditing = false; });
 function apSaveName() { apNameEditing = false; $('apName').blur(); apPost({ name: $('apName').value.trim() }); }
@@ -636,8 +656,6 @@ window.addEventListener('message', e => {
   if (d.ts === 'touch' || (d.ts === 'sub' && d.cmd === 'saverHold')) sb.last = Date.now();
 });
 $('tryTutor').addEventListener('click', () => openTutor(true));
-$('dTutorBtn').addEventListener('click', () => openTutor(true));
-$('dToolsBtn').addEventListener('click', () => openTools(true));
 
 /* ---------------- 打开页面（语音、口令，设计画布第 53 块） ---------------- */
 function closeAll() {

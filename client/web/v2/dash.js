@@ -17,11 +17,12 @@ const WD = ['日', '一', '二', '三', '四', '五', '六'];
 function setTab(t) {
   D.tab = t;
   apply();
-  render(true);
+  // 先把页签和那一页换过来画出去，内容（没变的不动）下一帧再补：点下去到看见换页少 50 多毫秒
+  requestAnimationFrame(() => setTimeout(() => { if (D.tab === t) render(); }, 0));
 }
 function apply() {
   const dash = on();
-  if (dash && !D.tab) D.tab = (ui.looks.dash_default in { home: 1, smart: 1, plan: 1, chat: 1 }) ? ui.looks.dash_default : 'home';
+  if (dash && !D.tab) D.tab = (ui.looks.dash_default in { home: 1, smart: 1, plan: 1, tools: 1, chat: 1 }) ? ui.looks.dash_default : 'home';
   document.body.classList.toggle('dash-on', dash);
   const shown = D.talk ? 'chat' : (D.tab || 'home');
   const want = dash ? shown : '';
@@ -334,6 +335,25 @@ function ask() {
   set('dAskChips', ASK.map(q => `<button data-ask="${esc(q)}">${esc(q)}</button>`).join(''));
 }
 
+/* ---- 工具（2026-12-12）：工具箱的每一样、专注、AI 讲题各一块，点一下直接打开那一样。以前挤在「日程」左上角，
+   计算器、词典和日程没关系，找不到 ---- */
+const APPS = [
+  ['calc', '🧮', '科学计算', '加减乘除、函数、单位'],
+  ['dict', '📖', '英语词典', '查词、发音、生词本'],
+  ['sched', '🗓️', '课程表', '孩子一周的课'],
+  ['fx', '💴', '汇率换算', '各国货币'],
+  ['worldclock', '🌏', '世界时钟', '各地时间和天气'],
+  ['meds', '💊', '吃药提醒', '到点像闹钟一样响'],
+  ['cd', '📅', '倒数日', '纪念日、考试、生日'],
+  ['focus', '🍅', '专注', '番茄钟和自然声音'],
+  ['tutor', '📝', 'AI 讲题', '拍题讲解、听写、错题本'],
+];
+function apps() {
+  const live = {};
+  for (const x of (window.daysInfo ? window.daysInfo() : [])) live[x.k] = { text: x.k === 'cd' ? `${x.label} · ${x.short}` : x.label, hot: x.hot };
+  set('dApps', APPS.map(([k, ic, name, sub]) => `<button class="dc d-app${live[k] && live[k].hot ? ' hot' : ''}" data-app="${k}"><span class="d-app-ic">${ic}</span>` +
+    `<span class="d-app-tx"><b>${name}</b><small>${esc(live[k] ? live[k].text : sub)}</small></span></button>`).join(''));
+}
 function render(force) {
   if (force) D.sig = {};
   apply();
@@ -342,6 +362,7 @@ function render(force) {
   if (D.tab === 'home' || force) home();
   if (D.tab === 'smart' || force) smart();
   if (D.tab === 'plan' || force) plan();
+  if (D.tab === 'tools' || force) apps();
 }
 
 async function loadCost() {
@@ -372,6 +393,8 @@ function watchTalk() {
 $('dashTabs').addEventListener('click', e => { const b = e.target.closest('[data-dt]'); if (b) { D.talk = false; setTab(b.dataset.dt); } });
 $('dash').addEventListener('click', e => {
   const t = e.target;
+  const ap = t.closest('[data-app]');
+  if (ap) { const k = ap.dataset.app; return k === 'focus' ? openFocus(true) : k === 'tutor' ? openTutor(true) : openTools(true, k); }
   if (t.closest('[data-hpress]') && window.hubClick) return window.hubClick({ target: t });
   const hp = t.closest('[data-hpower]');
   if (hp && window.igApi) return window.igApi.toggleLight(hp.dataset.hpower);

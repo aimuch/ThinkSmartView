@@ -167,6 +167,24 @@ def make_app(client: Client):
             return web.json_response({'ok': False, 'error': '未知网络操作'}, status=400)
         return web.json_response(await netcfg.call(action, body))
 
+    async def timezone(request):
+        """设置 → 系统 → 时区（上游 issue #15）：GET 现在的；GET ?q= 搜；POST {timezone} 改。改了系统层会重开一次屏幕
+        （网页只在启动时读时区），客户端自己 tzset 一下，闹钟、日程马上按新时区算。"""
+        if request.method == 'GET':
+            if 'q' in request.query:
+                items = await asyncio.get_running_loop().run_in_executor(None, netcfg.tz_search, request.query.get('q', '')[:40])
+                return web.json_response({'ok': True, 'items': items})
+            return web.json_response(await netcfg.call('get-timezone', {}))
+        try:
+            body = await request.json()
+            tz = str(body.get('timezone') or '')[:64]
+        except Exception:
+            return web.json_response({'ok': False, 'error': '要 JSON'}, status=400)
+        r = await netcfg.call('set-timezone', {'timezone': tz})
+        if r.get('ok'):
+            time.tzset()
+        return web.json_response(r)
+
     async def screen_black(request):
         """时钟屏保「纯黑」：待机页换上纯黑时叫一声，背光关到 0（碰一下照常亮）。"""
         client.screen.black()
@@ -529,7 +547,7 @@ def make_app(client: Client):
     app.router.add_post('/api/text', text)
 
     async def page_log(request):
-        """屏幕页面的脚本错误（index.html 开头的上报）和第一次显示出来的内容：写进日志，每分钟最多 20 条。"""
+        """屏幕页面的脚本错误（index.html 开头的上报）、第一次显示出来的内容和点按快慢：写进日志，每分钟最多 20 条。"""
         now = time.monotonic()
         recent = [t for t in page_log.times if now - t < 60]
         page_log.times = recent
@@ -541,6 +559,8 @@ def make_app(client: Client):
                 body = '?'
             if body.startswith('{"kind":"rendered"'):
                 log.info('page shown: %s', body)
+            elif body.startswith('{"kind":"taps"'):   # 点按要多久（app.js 开头）：中位数、90% 分位，毫秒
+                log.info('page taps: %s', body)
             else:
                 log.warning('page error: %s', body)
         return web.Response(status=204)
@@ -561,6 +581,8 @@ def make_app(client: Client):
     app.router.add_get('/api/media/lyrics/{id}', media_lyrics)
     app.router.add_get('/api/net-cfg', net_cfg)
     app.router.add_post('/api/net-cfg', net_cfg)
+    app.router.add_get('/api/timezone', timezone)
+    app.router.add_post('/api/timezone', timezone)
     app.router.add_get('/api/screen-light', screen_light)
     app.router.add_post('/api/hub-node', hub_node_switch)
     app.router.add_post('/api/work', work_settings)
@@ -865,7 +887,8 @@ def make_app(client: Client):
         return web.json_response({'ok': True, 'airplay': client.airplay.view()})
 
     async def airplay_post(request):
-        """AirPlay（设计画布第 49 块）：{"install": true} 装 shairport-sync；{"enabled"}、{"name"}。装要一两分钟：先回、装完发 airplay 事件。"""
+        """AirPlay（设计画布第 49 块）：{"install": true} 装 shairport-sync；{"enabled"}、{"name"}；{"control": pause|resume|playpause|next|prev}
+        遥控手机。装要一两分钟：先回、装完发 airplay 事件。"""
         body = await request.json()
         if body.get('install'):
             async def install():
@@ -875,6 +898,9 @@ def make_app(client: Client):
                     pass                      # the error is in the view the page gets
             bg.spawn(install(), name='airplay-install')
             return web.json_response({'ok': True, 'airplay': {**client.airplay.view(), 'installing': True}})
+        if body.get('control') in ('pause', 'resume', 'playpause', 'next', 'prev'):   # 在设备上遥控手机（上游 issue #4）
+            ok = await client.airplay.control(body['control'])
+            return web.json_response({'ok': ok, 'airplay': client.airplay.view(), **({} if ok else {'error': '手机没响应'})})
         try:
             view = await client.airplay_set(enabled=body.get('enabled') if isinstance(body.get('enabled'), bool) else None,
                                             name=body.get('name') if isinstance(body.get('name'), str) else None)

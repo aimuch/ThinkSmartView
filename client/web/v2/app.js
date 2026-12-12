@@ -7,6 +7,42 @@ const WEEK = '日一二三四五六';
 const DEMO = new URLSearchParams(location.search).get('demo');   // null when not a demo
 if (DEMO !== null && /[?&]still\b/.test(location.search)) document.documentElement.classList.add('still');
 
+/* ---- 触摸：一碰就有反应，顺便量一量点下去要多久才看见变化 ----
+   WebKitGTK 在触摸屏上要等手指抬起才补鼠标按下、松开、点击，:active 那时才亮。手指一落下就给按钮加 pressing
+   （app.css：变淡一点），抬起或滑走就去掉。每 20 次点按把「抬手到 click」「click 到画出下一帧」「事件排队」的中位数和
+   90% 分位写进客户端日志（kind: taps），设备上有没有卡、卡在哪一段，看日志就知道。 */
+(() => {
+  const HIT = 'button, [role="button"], [role="switch"], a[href], label, .card, .h-tile, .d-tl, .d-todo, .chip';
+  let held = null, up = 0, lag = 0;
+  const rec = { up: [], frame: [], lag: [] };
+  const release = () => { if (held) { held.classList.remove('pressing'); held = null; } };
+  const q = (a, p) => { const b = a.slice().sort((x, y) => x - y); return Math.round(b[Math.min(b.length - 1, Math.floor(b.length * p))]); };
+  addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse') return;
+    release();
+    const now = performance.now();
+    lag = e.timeStamp > 0 && e.timeStamp <= now ? now - e.timeStamp : 0;
+    const t = e.target.closest && e.target.closest(HIT);
+    if (t && !t.disabled) { held = t; t.classList.add('pressing'); setTimeout(() => { if (held === t) release(); }, 1500); }
+  }, { capture: true, passive: true });
+  addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') { up = performance.now(); setTimeout(release, 90); } }, { capture: true, passive: true });
+  addEventListener('pointercancel', release, { capture: true, passive: true });
+  addEventListener('click', () => {
+    if (!up) return;
+    const t0 = performance.now(), u = t0 - up; up = 0;
+    if (u > 1000) return;
+    const l = lag;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      rec.up.push(u); rec.frame.push(performance.now() - t0); rec.lag.push(l);
+      if (rec.up.length < 20 || DEMO !== null) return;
+      const body = JSON.stringify({ kind: 'taps', n: rec.up.length, up_click: [q(rec.up, .5), q(rec.up, .9)],
+        click_frame: [q(rec.frame, .5), q(rec.frame, .9)], queue: [q(rec.lag, .5), q(rec.lag, .9)] });
+      rec.up = []; rec.frame = []; rec.lag = [];
+      fetch('/api/page-log', { method: 'POST', body }).catch(() => {});
+    }));
+  }, { capture: true, passive: true });
+})();
+
 const ui = {
   status: { state: 'idle', connected: false, uploading: false },
   models: { current: null, options: [] },
@@ -2750,7 +2786,7 @@ function setPane(name) {
   document.querySelectorAll('#setNav button[data-pane]').forEach(b => {
     const on = b.dataset.pane === name;
     b.classList.toggle('on', on); b.setAttribute('aria-current', on ? 'page' : 'false');
-    if (on) b.scrollIntoView({ block: 'nearest' });
+    if (on) requestAnimationFrame(() => b.scrollIntoView({ block: 'nearest' }));   // 先画出新的一页，再对齐左边的列表
   });
   $('setPanel').scrollTop = 0;
   if (name === 'voice') loadVoice();
@@ -3487,3 +3523,38 @@ $('sysSvcList').addEventListener('click', async e => {
     setTimeout(renderServices, 1500);
   }
 });
+
+/* ---- 设置 → 系统 → 时区（来自 fubin0478/thinksmart-view 的 issue #15：海外用的人要改时区） ---- */
+const tz = { cur: null, timer: 0 };
+async function tzLoad() {
+  if (DEMO !== null) tz.cur = { ok: true, timezone: 'Asia/Shanghai', label: '北京 / 上海', country: '中国', offset: 'UTC+08:00' };
+  else try { tz.cur = await (await fetch('/api/timezone', { cache: 'no-store' })).json(); } catch (e) { tz.cur = null; }
+  const c = tz.cur;
+  $('tzCard').hidden = !c || (c.ok === false && /太旧|未知/.test(c.error || ''));
+  $('tzNow').textContent = c && c.ok ? `${c.label || c.timezone} · ${c.offset || ''}` : (c && c.error) || '读不到';
+}
+async function tzSearch() {
+  const q = $('tzIn').value.trim();
+  let items = [];
+  if (DEMO !== null) items = [{ timezone: 'Asia/Shanghai', name: '北京 / 上海', country: '中国', offset: 'UTC+08:00' }, { timezone: 'America/Toronto', name: '多伦多', country: '加拿大', en: 'Toronto', offset: 'UTC-05:00' }];
+  else try { items = (await (await fetch('/api/timezone?q=' + encodeURIComponent(q), { cache: 'no-store' })).json()).items || []; } catch (e) { /* 留着上次的 */ }
+  const cur = tz.cur && tz.cur.timezone;
+  $('tzList').innerHTML = items.map(x => `<button data-tz="${esc(x.timezone)}" class="${x.timezone === cur ? 'on' : ''}"><b>${esc(x.name || x.label || x.timezone)}</b>` +
+    `<small>${esc([x.country, x.en].filter(Boolean).join(' · '))}${x.dst ? ' · 夏令时' : ''}</small><i>${esc(x.local_time ? x.local_time.slice(11) + ' · ' : '')}${esc(x.offset || '')}</i></button>`).join('') || '<p class="opt-note">没找到，换个写法试试（英文城市名、UTC+9）</p>';
+}
+$('tzBtn').addEventListener('click', () => {
+  const open = $('tzPick').hidden;
+  $('tzPick').hidden = !open; $('tzBtn').textContent = open ? '收起' : '换一个';
+  if (open) { $('tzIn').value = ''; tzSearch(); }
+});
+$('tzIn').addEventListener('input', () => { clearTimeout(tz.timer); tz.timer = setTimeout(tzSearch, 250); });
+$('tzList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-tz]');
+  if (!b || DEMO !== null) return;
+  if (tz.cur && b.dataset.tz === tz.cur.timezone) return;
+  b.disabled = true;
+  const r = await postJson('/api/timezone', { timezone: b.dataset.tz });
+  if (r.ok) { toast(r.deferred_reload ? '时区改好了，通话或投屏结束后屏幕重开一下' : '时区改好了，屏幕马上重开一下'); tz.cur = r; $('tzPick').hidden = true; $('tzBtn').textContent = '换一个'; tzLoad(); }
+  else { b.disabled = false; toast(r.error || '没改成', 'error'); }
+});
+document.addEventListener('click', e => { if (e.target.closest('#setNav button[data-pane="system"]') || e.target.closest('#btnSettings')) tzLoad(); }, true);

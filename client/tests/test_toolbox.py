@@ -12,10 +12,17 @@ def toolbox(tmp_path, monkeypatch):
     return tb
 
 
+def _next_hour():
+    """下一个整点（这地方是 UTC+1）：写死日期的话，过了那天就被当成过去的小时滤掉。"""
+    import datetime
+    t = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)
+    return t.strftime('%Y-%m-%dT%H:00')
+
+
 async def fake_hub(path):
     assert path.startswith('/kiosk/weather?ll=')
     return {'ok': True, 'weather': {'temp': 12.3, 'code': 61, 'text': '小雨', 'is_day': 1, 'utc_offset': 3600,
-                                    'hours': [{'temp': 11, 'code': 0, 'at': '2026-12-11T15:00'}],
+                                    'hours': [{'temp': 11, 'code': 0, 'at': _next_hour()}],
                                     'days': [{'iso': '2026-12-11', 'min': 5, 'max': 13}]}}
 
 

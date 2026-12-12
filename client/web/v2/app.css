@@ -12,13 +12,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 /* 第一份状态到之前只铺背景（index.html 的 booting）；到了淡入 */
 body.booting > * { opacity: 0 !important; }
 body.boot-reveal > * { transition: opacity .3s ease; }
-body { background: radial-gradient(760px 560px at 20% 46%, var(--glow1, #18245a) 0%, transparent 70%),
+/* 背景光晕放在自己的一层（will-change）：页面内容变了不用跟着重画这几个大渐变。设备上是 CPU 画的，
+   实测（书房，2026-12-12）切页签从点下到画好少 15～40 毫秒 */
+body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; will-change: transform;
+       background: radial-gradient(760px 560px at 20% 46%, var(--glow1, #18245a) 0%, transparent 70%),
        radial-gradient(820px 520px at 100% 108%, var(--glow2, #0c3350) 0%, transparent 62%),
        radial-gradient(600px 380px at 78% -10%, var(--glow3, #1c1546) 0%, transparent 70%),
-       linear-gradient(160deg, var(--bg1), var(--bg0) 70%);
+       linear-gradient(160deg, var(--bg1), var(--bg0) 70%); }
+body { background: var(--bg0);
        color: var(--ink); font-family: "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", sans-serif;
        -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* 手指一碰就有反应（app.js 的 pressing）：WebKitGTK 在触摸屏上要等手指抬起才补鼠标事件，:active 那时才亮，
+   手指按着的时候什么也看不见，就像没点上 */
+.pressing { opacity: .72; }
 .tile { flex: none; width: 44px; height: 44px; border-radius: 13px; background: #fff; padding: 7px; box-shadow: inset 0 0 0 1px #0000000f; }
 .tile[src=""], .tile:not([src]) { visibility: hidden; }
 .tile[src*="kimi"] { background: #10142a; box-shadow: inset 0 0 0 1px #ffffff24; }

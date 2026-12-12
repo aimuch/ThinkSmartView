@@ -84,6 +84,84 @@ def parse_items(buf):
     return items, rest
 
 
+# QQ 音乐、网易云投过来的元数据不像普通播放器（fubin0478/thinksmart-view 的 issue #4）：歌词一行一行塞在歌名里刷新，
+# 「歌手」写成「歌手/歌名」或「歌名 · 歌手」，歌名里还会冒出「作词：…」「作曲：…」这种署名行
+CREDIT = re.compile(r'^\s*(作词|作曲|编曲|词|曲|制作人|监制|混音|母带|录音|和声|吉他|贝斯|鼓|弦乐|钢琴|出品|发行|OP|SP|'
+                    r'(滚动)?歌词(贡献者|校对)?|Lyrics?( by)?|Composed( by)?|Arranged( by)?|Producer)\s*[:：]', re.I)
+LYRIC_CHANGES = 2         # 同一首歌里歌名在 LYRIC_WINDOW 秒内又变了这么多次：那是歌词
+LYRIC_WINDOW = 30.0
+
+
+def split_artist(artist):
+    """「歌手/歌名」→ (歌手, 歌名)；「歌名 · 歌手」→ (歌手, 歌名)；拆不开 → (原样, '')。"""
+    a = (artist or '').strip()
+    if '/' in a and not a.startswith('/'):
+        left, right = a.split('/', 1)
+        if left.strip() and right.strip():
+            return left.strip(), right.strip()
+    for sep in (' · ', '·', ' - '):
+        if sep in a:
+            left, right = a.split(sep, 1)
+            if left.strip() and right.strip():
+                return right.strip(), left.strip()
+    return a, ''
+
+
+class Track:
+    """把一串元数据更新整理成稳定的「歌名、歌手」和当前一行歌词。"""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.raw_artist = self.album = ''
+        self.title = self.artist = self.lyric = ''
+        self.lyric_mode = False
+        self.changes = []                 # 同一首歌里歌名变的时间
+
+    def update(self, key, text, now=None):
+        now = time.monotonic() if now is None else now
+        if key == 'artist':
+            if text == self.raw_artist:
+                return False
+            self.raw_artist, self.changes, self.lyric_mode, self.lyric = text, [], False, ''
+            self.artist = text
+            self._from_artist()
+            return True
+        if key == 'album':
+            if text == self.album:
+                return False
+            self.album = text
+            return False
+        # 歌名
+        if CREDIT.match(text):
+            return False                  # 署名行不当歌名，也不当歌词
+        if not self.title:
+            self.title = text
+            self._from_artist()
+            return True
+        if text == self.title or text == self.lyric:
+            return False
+        self.changes = [t for t in self.changes if now - t < LYRIC_WINDOW] + [now]
+        if not self.lyric_mode and len(self.changes) >= LYRIC_CHANGES:
+            self.lyric_mode = True
+            self._from_artist()
+        if self.lyric_mode:
+            self.lyric = text
+        else:
+            self.title = text
+        return True
+
+    def _from_artist(self):
+        """「歌手」那栏写成「歌手/歌名」：拆出来的歌名和现在的对得上，或者歌名那栏已经被歌词占了，才拆
+        （「周杰伦/费玉清」这种合唱的名字别拆坏）。"""
+        artist, title = split_artist(self.raw_artist)
+        if title and title == self.title:
+            self.artist = artist
+        elif title and self.lyric_mode:
+            self.artist, self.title = artist, title
+
+
 def to_float(pcm):
     """16 位立体声字节 → float32 (n, 2)。"""
     return np.frombuffer(pcm, dtype='<i2').reshape(-1, 2).astype(np.float32) / 32768.0
@@ -104,7 +182,13 @@ class AirPlay:
         self.task = None
         self.meta_task = None
         self.playing_until = 0.0
-        self.now = {}                         # 'client', 'title', 'artist'
+        self.now = {}                         # 'client'
+        self.track = Track()                  # 歌名、歌手、歌词（整理过的）
+        self.session = False                  # 手机连着（pbeg 到 pend），暂停时也算
+        self.paused = False
+        self.dacp = {}                        # 手机的遥控地址：'ip', 'port', 'remote'（Active-Remote）
+        self.on_start = None                  # 开始放的时候（app.py：本机的歌先停下，让给手机）
+        self._paused_at = 0.0
         self._resampler = None
 
     @property
@@ -122,11 +206,48 @@ class AirPlay:
 
     def view(self):
         playing = self.playing()
+        shown = playing or self.session
+        t = self.track
         return {'available': self.available, 'installed': self.installed, 'installing': self.installing,
                 'enabled': self.enabled, 'name': self.shown_name(), 'custom_name': self.name,
                 'default_name': default_name(self.device_name), 'playing': playing,
-                'client': playing and self.now.get('client') or '', 'title': playing and self.now.get('title') or '',
-                'artist': playing and self.now.get('artist') or '', 'error': self.error}
+                'session': bool(self.session), 'paused': bool(self.session and self.paused and not playing),
+                'can_control': bool(shown and self.controllable()),
+                'client': shown and self.now.get('client') or '', 'title': shown and t.title or '',
+                'artist': shown and t.artist or '', 'lyric': playing and t.lyric or '', 'error': self.error}
+
+    # ---- 在设备上遥控手机（DACP，fubin0478/thinksmart-view 的 issue #4）：shairport-sync 的元数据里有手机的地址、
+    #      遥控端口和 Active-Remote，往那里发 ctrl-int 命令，手机就暂停、下一首 ----
+
+    def controllable(self):
+        d = self.dacp
+        return bool(d.get('ip') and d.get('port') and d.get('remote'))
+
+    async def control(self, action):
+        """action：pause、resume、playpause、next、prev、stop。发到了返回 True。"""
+        cmd = {'pause': 'pause', 'resume': 'play', 'play': 'play', 'playpause': 'playpause',
+               'next': 'nextitem', 'prev': 'previtem', 'stop': 'pause'}.get(action)
+        if not cmd or not self.controllable():
+            return False
+        import aiohttp
+        d = self.dacp
+        host = f"[{d['ip']}]" if ':' in d['ip'] else d['ip']
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4)) as s:
+                async with s.get(f"http://{host}:{d['port']}/ctrl-int/1/{cmd}",
+                                 headers={'Active-Remote': d['remote'], 'User-Agent': 'AirPlay/1.0'}) as r:
+                    ok = r.status < 300
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+            log.info('airplay: %s → phone failed: %s', cmd, e)
+            return False
+        if ok and cmd in ('pause', 'play', 'playpause'):
+            # 暂停后缓冲里的声音还要放一两秒，别让界面在「已暂停」和「在放」之间闪
+            self.paused = cmd == 'pause' or (cmd == 'playpause' and self.playing())
+            if self.paused:
+                self.playing_until, self._paused_at = 0.0, time.monotonic()
+            self._changed()
+        log.info('airplay: %s → phone %s', cmd, 'ok' if ok else 'refused')
+        return ok
 
     def _changed(self):
         self.publish('airplay', self.view())
@@ -280,13 +401,26 @@ class AirPlay:
                 out = self._resampler.resample_chunk(to_float(data))
                 if len(out):
                     self.channel.push(np.ascontiguousarray(out, dtype=np.float32))
-                was = self.playing()
-                if np.abs(out).max(initial=0.0) > 1e-4:
-                    self.playing_until = time.monotonic() + PLAYING_GAP
-                    if not was:
-                        self._changed()
+                if np.abs(out).max(initial=0.0) > 1e-4 and not self._pause_tail():
+                    self._heard()
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
+
+    def _heard(self):
+        was = self.playing()
+        self.playing_until = time.monotonic() + PLAYING_GAP
+        if self.paused or not was:
+            self.paused = False
+            if not was and self.on_start:
+                try:
+                    self.on_start()
+                except Exception:  # noqa: BLE001
+                    log.exception('airplay on_start')
+            self._changed()
+
+    def _pause_tail(self):
+        """刚在设备上点了暂停：缓冲里剩的那一两秒声音不算又开始放。"""
+        return self.paused and time.monotonic() - self._paused_at < 2.5
 
     async def _read_errors(self, proc):
         async for line in proc.stderr:
@@ -333,17 +467,41 @@ class AirPlay:
             os.close(fd)
 
     def _apply(self, items):
+        """元数据：哪台手机（snam）、歌名（minm）、歌手（asar）、专辑（asal）；开始、暂停、接着放、结束
+        （pbeg、pfls、prsm、pend）；遥控手机用的地址、端口、Active-Remote（clip、dapo、acre）。"""
         changed = False
         for typ, code, data in items:
             text = data.decode('utf-8', errors='replace').strip()
-            key = {('ssnc', 'snam'): 'client', ('core', 'minm'): 'title', ('core', 'asar'): 'artist'}.get((typ, code))
-            if key and self.now.get(key) != text:
-                self.now[key] = text
+            tc = (typ, code)
+            if tc == ('ssnc', 'snam'):
+                if self.now.get('client') != text:
+                    self.now['client'] = text
+                    changed = True
+            elif tc in (('core', 'minm'), ('core', 'asar'), ('core', 'asal')):
+                changed = self.track.update({'minm': 'title', 'asar': 'artist', 'asal': 'album'}[code], text) or changed
+            elif tc == ('ssnc', 'clip'):
+                self.dacp['ip'] = text
+            elif tc == ('ssnc', 'dapo'):
+                self.dacp['port'] = text if text.isdigit() else ''
+            elif tc == ('ssnc', 'acre'):
+                self.dacp['remote'] = text
                 changed = True
-            elif (typ, code) == ('ssnc', 'pbeg'):
+            elif tc == ('ssnc', 'pbeg'):
                 self.now = {'client': self.now.get('client', '')}
+                self.track.reset()
+                self.session, self.paused = True, False
                 changed = True
-            elif (typ, code) == ('ssnc', 'pend'):
-                self.now = {}
+            elif tc == ('ssnc', 'pfls'):      # 手机暂停（换歌、拖进度也会来一次，接着有声音就又算在放）
+                if not self.paused:
+                    self.paused = True
+                    changed = True
+            elif tc == ('ssnc', 'prsm'):
+                if self.paused:
+                    self.paused = False
+                    changed = True
+            elif tc == ('ssnc', 'pend'):
+                self.now, self.dacp = {}, {}
+                self.track.reset()
+                self.session = self.paused = False
                 changed = True
         return changed

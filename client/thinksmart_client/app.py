@@ -417,6 +417,7 @@ class Client:
         # 当智能中枢的蓝牙节点（设计画布第 73 块）：开关在「接入的服务」里，连法和令牌问网关
         self.hub_node = hub_node.HubNode(self._hub_http, cfg['device_id'], __version__, self.events.publish, bool(cfg.get('hub_node')))
         self.airplay = airplay.AirPlay(self.audio.airplay, self.events.publish, cfg.get('airplay'))   # 设计画布第 49 块
+        self.airplay.on_start = self._airplay_started
         # 机柜和智能中枢自己的网页放在「家居」里：设备本机的小代理（appproxy.py，设计画布第 62 块）
         self.appproxy = appproxy.AppProxy(cfg['hub_http'], cfg['device_id'])
         self.appproxy.client = self      # 讲题页的「语音读题」用这台的麦克风（appproxy 截下 /api/tutor/voice_record）
@@ -1285,6 +1286,14 @@ class Client:
         if self.media:
             self.media.video_report(event, at, duration)
 
+    def _airplay_started(self):
+        """手机开始往这台投歌（AirPlay）：本机正在放的歌先暂停让给它，不然两首一起响（上游 issue #4）。不自动接着放：
+        想听本机的说「继续」。"""
+        p = self._media_player()
+        if p.music_playing() and not (p.now or {}).get('paused'):
+            log.info('airplay started: pausing the local music')
+            bg.spawn(p.stop() if (p.now or {}).get('kind') == 'radio' else p.music_pause(), name='airplay-yield')
+
     async def music_control(self, action='play', query=None, tag=None, mode=None, minutes=None, section=None, lesson=None,
                             video=None):
         """self.music.play 和屏幕上的按钮。返回 {'success', 'response'}；'pass': True 表示这句不归这里管
@@ -1309,6 +1318,11 @@ class Client:
                 return {'success': False, 'pass': True, 'reason': '现在没在放'}
             p.music_timer(minutes)
             return {'success': True, 'response': f'好，{int(minutes)} 分钟后停。' if minutes else '好，不定时了。'}
+        if not playing and action in ('pause', 'resume', 'next', 'prev') and self.airplay and self.airplay.view()['can_control']:
+            # 本机没在放、手机在往这台投（AirPlay）：「暂停」「下一首」遥控手机（fubin0478/thinksmart-view 的 issue #4）
+            if await self.airplay.control(action):
+                return {'success': True, 'response': {'pause': '好，暂停了。', 'resume': '好，接着放。', 'next': '好，下一首。', 'prev': '好，上一首。'}[action]}
+            return {'success': False, 'response': '手机没响应，在手机上点一下吧。'}
         if not playing:
             if action in ('pause', 'resume') and p.now and p.now.get('kind') == 'radio' and action == 'pause':
                 await p.stop()                  # 电台没法暂停：停掉
@@ -1344,6 +1358,8 @@ class Client:
         raise ValueError(f'不认识的操作：{action}')
 
     async def _music_start(self, p, query, tag, mode, minutes, section=None, lesson=None, video=None):
+        if self.airplay and self.airplay.playing() and self.airplay.controllable():
+            await self.airplay.control('pause')   # 要放本机的了：手机投过来的那首先暂停（上游 issue #4）
         if tag in ('kids', 'bedtime'):           # 58 块的说法
             section, tag = {'kids': 'songs', 'bedtime': 'stories'}[tag], None
         if query and not video and not section:
