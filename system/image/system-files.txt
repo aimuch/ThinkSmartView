@@ -33,6 +33,7 @@ maint/thinksmart-oom-protect.timer      /etc/systemd/system/thinksmart-oom-prote
 
 # 设置 → 网络 → DNS 和代理 (from fubin0478/thinksmart-view): root helper the client calls with sudo -n
 net/thinksmart-net-ctl                  /usr/local/sbin/thinksmart-net-ctl                755 root none
+net/thinksmart_tz.py                    /usr/local/bin/thinksmart_tz.py                   644 root none
 
 # screen: shell, welcome page, system keyboard
 kiosk/thinksmart-kiosk.py           /usr/local/bin/thinksmart-kiosk.py              755 root kiosk
