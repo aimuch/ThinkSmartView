@@ -66,3 +66,11 @@
 .ts-sv-pill{position:absolute;bottom:26px;left:50%;transform:translateX(-50%);padding:0 24px;border-radius:999px;background:#1b1d22;box-shadow:inset 0 0 0 1px #33363e;color:#e6e9ef;font-size:20px;line-height:46px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .2s ease;white-space:nowrap}
 #sbFace.ts-portrait .ts-sv-pill{bottom:18px}
 .ts-sv-pill.show{opacity:1}
+/* 下面一行改成两列网格（2026-12-13）：左边日期、农历节日放不下就「…」，右边天气和提醒总是完整、靠右。
+   原来左列宽 0、字往右溢出，节日名一长（「南京大屠杀纪念日」）就压在「错过 2 个」上 */
+.ts-sv-foot{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:28px;row-gap:8px}
+.ts-sv-fl,.ts-sv-fr{display:contents}
+.ts-sv-f1{grid-area:1/1;min-width:0}
+.ts-sv-f2{grid-area:2/1;min-width:0;overflow:hidden;text-overflow:ellipsis;display:block}
+.ts-sv-f3{grid-area:1/2;justify-self:end}
+.ts-sv-f4{grid-area:2/2;justify-self:end}

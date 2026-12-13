@@ -732,6 +732,9 @@ window.igApi = {
     return head('✦', '蓝牙灯', `${ls.filter(l => l.on).length} 盏开着`) + `<div class="d-chips">${ls.map(l =>
       `<button data-light="${esc(l.id)}" class="${l.on ? 'on' : ''}">${esc(l.name)}${l.on && l.brightness ? ' ' + Math.round(l.brightness) + '%' : ''}</button>`).join('')}</div>`;
   },
+  // 仪表盘「常用设备」：米家没设备（或没登录）时放蓝牙灯，和米家设备一样的大块，点一下开关（2026-12-13）
+  lightTiles: () => lights().map(l => `<button class="d-dev${l.on ? ' on' : ''}${ig.busy[l.id] ? ' busy' : ''}" data-light="${esc(l.id)}"><div class="dd-r"><span class="dd-ic">${svg(l.group ? 'group' : 'light', 20)}</span>` +
+    `<b>${esc(l.name)}</b></div><div class="dd-r"><span class="dm${l.on ? ' d-ok' : ''}">${l.on ? (l.brightness ? `开着 ${Math.round(l.brightness)}%` : '开着') : '关着'}</span><span class="d-sw${l.on ? ' on' : ''}"></span></div></button>`).join(''),
   openWork: () => openWork(true),
   toggleLight: id => { const x = findDev(id); if (x) toggle(x); },
   openLight,

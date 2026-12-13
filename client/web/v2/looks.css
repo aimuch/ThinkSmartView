@@ -163,9 +163,13 @@ body.net-off .welcome::before { flex-grow: 0; }
 /* 没有照片：时钟在视觉中心，日期、天气依次往下（横竖屏一样）。横屏原来天气在右下角，日期带上节日一长就钻到天气底下 */
 .standby.plain .sb-shade { background: radial-gradient(620px 560px at 50% 38%, var(--glow1, #18245a) 0%, transparent 70%),
                                        linear-gradient(160deg, var(--bg1), var(--bg0) 70%); }
-.standby.plain .sb-time { left: 0; right: 0; bottom: auto; top: 20%; text-align: center; font-size: 200px; }
-.standby.plain .sb-date { left: 0; right: 0; bottom: auto; top: calc(20% + 226px); text-align: center; padding: 0 60px; }
-.standby.plain .sb-wx { left: 50%; bottom: auto; top: calc(20% + 290px); transform: translateX(-50%); }
+.standby.plain:not([hidden]) { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 60px 3vh; }
+/* 一列居中排：时钟、日期、农历节日、天气，间距固定，不管哪行长短都不会互相压着（以前按离顶端多少像素摆，横屏全挤在上半屏） */
+.standby.plain .sb-time { position: relative; inset: auto; z-index: 1; text-align: center; font-size: 200px; }
+.standby.plain .sb-date { position: relative; inset: auto; z-index: 1; max-width: 100%; margin-top: 22px; padding: 0; text-align: center; }
+.standby.plain .sb-wx { position: relative; inset: auto; z-index: 1; margin-top: 34px; transform: none; }
+.sb-date .bd-main { display: block; }
+.sb-date .bd-sub { display: block; margin-top: 8px; font-size: 22px; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .standby.plain .sb-wx { background: var(--card2); }   /* 浅色主题上 #ffffff14 的底看不见 */
 .sb-alarm { position: absolute; right: 56px; top: 46px; height: 58px; padding: 0 26px; border-radius: 999px; background: #ffffff26; display: flex; align-items: center; font-size: 24px; }
 .sb-alarm[hidden] { display: none; }
@@ -254,9 +258,7 @@ body.both-bars .now-bar { top: 288px; }
 /* ---- 竖屏（设备竖着放，800×1280）：待机页、做菜、拍照和二维码弹窗、横条（设计画布第 24 块） ---- */
 @media (orientation: portrait) {
   /* 待机页（样式在上面，横竖屏一样）：竖屏时钟大一点、整体靠下一点 */
-  .standby.plain .sb-time { top: 28%; font-size: 220px; }
-  .standby.plain .sb-date { top: calc(28% + 252px); }
-  .standby.plain .sb-wx { top: calc(28% + 322px); }
+  .standby.plain .sb-time { font-size: 220px; }
   .standby:not(.plain) .sb-shade { background: linear-gradient(180deg, transparent 40%, #000d); }
   .standby:not(.plain) .sb-time { left: 52px; bottom: 300px; }
   .standby:not(.plain) .sb-date { left: 58px; bottom: 250px; }
@@ -1238,3 +1240,18 @@ body:has(.door-view:not([hidden])) .toast { z-index: 80; }   /* 门口画面上�
 /* 顶栏挤的时候 AirPlay 小牌子只留图标（点开有歌名、歌词和按钮）：竖屏，或者蓝牙也在放 */
 @media (orientation: portrait) { .ap-chip span { display: none; } .ap-chip { padding: 0 11px; } }
 body.bt-playing.ap-playing .ap-chip span { display: none; } body.bt-playing.ap-playing .ap-chip { padding: 0 11px; }
+
+/* 仪表盘里空着的地方（2026-12-13）：图标、一句话、一行说明、一个按钮，放在卡片正中 */
+.d-blank { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 18px 24px; min-height: 0; }
+.d-blank-ic { width: 64px; height: 64px; border-radius: 20px; display: grid; place-items: center; font-size: 30px; background: var(--card2); color: var(--accent); }
+.d-blank b { font-size: 22px; } .d-blank .dm { max-width: 460px; font-size: 16px; line-height: 1.5; }
+.d-cta { margin-top: 8px; height: 52px; padding: 0 28px; border-radius: 999px; font-size: 18px; font-weight: 700; color: #fff; background: var(--accent-strong, var(--accent)); }
+.d-cta:active { transform: scale(.96); }
+.d-empty-sm { padding: 8px 0 0; font-size: 15px; }
+.dash-pane[data-dp="smart"].empty.on { display: flex; flex-direction: column; }
+.dash-pane[data-dp="smart"].empty #dHomeRooms, .dash-pane[data-dp="smart"].empty .ds-rz, .dash-pane[data-dp="smart"].empty #dSceneBar, .dash-pane[data-dp="smart"].empty #dKinds { display: none; }
+.dash-pane[data-dp="smart"].empty .ds-right { flex: 1; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.dash-pane[data-dp="smart"].empty .ds-rooms { flex: 1; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.d-blank-card { flex: 1; min-height: 260px; }
+/* 卡片标题行里的开关一律靠右（「静音」原来紧挨着标题，和别的卡片不一样） */
+.bright-head > .switch { margin-left: auto; flex: none; }

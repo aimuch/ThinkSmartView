@@ -121,9 +121,11 @@ function tick() {
   setText('time', hm);
   setText('bigTime', hm);
   const lunar = ui.today && ui.today.lunar;
-  setText('bigDate', `${now.getMonth() + 1}月${now.getDate()}日  星期${WEEK[now.getDay()]}` +
-    (lunar && lunar.text ? `  ·  农历${lunar.text}${lunar.term ? ' ' + lunar.term : ''}${lunar.festival ? ' ' + lunar.festival : ''}` : '') +
-    (ui.today && ui.today.holiday ? `  ·  ${ui.today.holiday[1] ? ui.today.holiday[0] + '放假' : '调休上班'}` : ''));
+  // 日期一行，农历、节日、放假另起一行（长的节日名不再把一行挤断、剩一个字掉到下一行）
+  const sub = [lunar && lunar.text ? `农历${lunar.text}` : '', lunar && lunar.term || '', lunar && lunar.festival || '',
+    ui.today && ui.today.holiday ? (ui.today.holiday[1] ? ui.today.holiday[0] + '放假' : '调休上班') : ''].filter(Boolean).join(' · ');
+  const dateHtml = `<span class="bd-main">${now.getMonth() + 1}月${now.getDate()}日  星期${WEEK[now.getDay()]}</span>` + (sub ? `<span class="bd-sub">${esc(sub)}</span>` : '');
+  if (tick.date !== dateHtml) { tick.date = dateHtml; $('bigDate').innerHTML = dateHtml; }
   const h = now.getHours();
   setText('greet', h < 5 ? '夜深了' : h < 9 ? '早上好' : h < 12 ? '上午好' : h < 14 ? '中午好' : h < 18 ? '下午好' : h < 23 ? '晚上好' : '夜深了');
   setText('ringTime', hm);
@@ -1294,7 +1296,7 @@ function renderClock() {
   const now = new Date();
   // 每秒走一次（翻页时钟要准点翻）：没变的不写，CPU 画的页面不会每秒整块重画
   setText('sbTime', pad(now.getHours()) + ':' + pad(now.getMinutes()));
-  setText('sbDate', $('bigDate').textContent);
+  if ($('sbDate').innerHTML !== $('bigDate').innerHTML) $('sbDate').innerHTML = $('bigDate').innerHTML;
   const w = ui.today && ui.today.weather, n = v => (v === null || v === undefined ? '?' : Math.round(v));
   const wx = w ? `<span style="font-size:64px">${esc(w.icon || '')}</span><b>${n(w.temp)}°</b><span>${esc(w.text)} · ${n((w.today || {}).min)}~${n((w.today || {}).max)}°</span>` : '';
   if (sb.wx !== wx) { sb.wx = wx; $('sbWx').innerHTML = wx; }

@@ -69,3 +69,9 @@ def test_element_ids_are_unique():
     ids = re.findall(r'\sid="([^"]+)"', html)
     dup = sorted({i for i in ids if ids.count(i) > 1})
     assert not dup, dup
+
+
+def test_hidden_always_hides():
+    """写了 hidden 就一定藏：带 display 的样式会盖掉浏览器自带的 [hidden]（「锁住」按钮、纯黑屏保都出过这个错）。"""
+    css = (V2 / 'app.css').read_text()
+    assert '[hidden] { display: none !important; }' in css

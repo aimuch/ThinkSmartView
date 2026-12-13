@@ -9,6 +9,9 @@ body[data-state="speaking"]   { --c1: #a6c8ff; --c2: #5872ff; }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
+/* 写了 hidden 就一定藏起来：带 display 的样式（.minutes、#sbFace…）会盖掉浏览器自带的 [hidden]，
+   以前「锁住」按钮、纯黑屏保都因此该藏没藏（2026-12-13 起统一在这里管） */
+[hidden] { display: none !important; }
 /* 第一份状态到之前只铺背景（index.html 的 booting）；到了淡入 */
 body.booting > * { opacity: 0 !important; }
 body.boot-reveal > * { transition: opacity .3s ease; }
@@ -189,7 +192,7 @@ body[data-state="listening"] .mic-ring { opacity: .75; }
        gap: 5px; font-size: 15px; color: var(--ink2); background: var(--card); border: 1px solid var(--line);
        transition: opacity .25s, transform .12s; }
 .ctl:active { transform: scale(.94); background: var(--card2); }
-.ctl[disabled] { opacity: .22; pointer-events: none; }
+.ctl[disabled] { opacity: 0; pointer-events: none; transition: opacity .2s; }   /* 没在对话时「打断」「结束」用不上：藏起来（位置留着，开始对话时不跳） */
 #btnAbort:not([disabled]) { color: #ffe1b0; border-color: #ffb54755; background: #ffb54714; }
 
 /* ---- right side: welcome / conversation ---- */
@@ -203,7 +206,8 @@ body[data-state="listening"] .mic-ring { opacity: .75; }
 .greet { font-size: 28px; color: var(--ink2); letter-spacing: 2px; }
 .big-time { margin: 2px 0 0 -6px; font-size: 168px; line-height: 1; font-weight: 300; letter-spacing: -2px; font-variant-numeric: tabular-nums;
             background: linear-gradient(180deg, var(--time1, #ffffff) 30%, var(--time2, #a8b8ff)); -webkit-background-clip: text; color: transparent; }
-.big-date { margin-top: 12px; font-size: 26px; color: var(--ink2); letter-spacing: 1px; }
+.big-date { margin-top: 12px; font-size: 26px; color: var(--ink2); letter-spacing: 1px; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 18px; row-gap: 4px; }
+.big-date .bd-sub { min-width: 0; max-width: 100%; font-size: 20px; color: var(--ink3); letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .next-alarms { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
 .next-alarms:empty { display: none; }
 .next-alarms + .try { margin-top: 34px; }
@@ -767,7 +771,7 @@ body[data-theme="dawn"] .svc-warn, body[data-theme="candy"] .svc-warn, body[data
 .wk-src small { font-size: 14px; color: var(--ink3); }
 .wk-src.on { border-color: #43d39e8c; background: #43d39e24; }
 .wk-src.on small { color: var(--ok); }
-.wk-src.busy, .wk-check.busy, .hl-chip.busy { animation: wkpulse 1s ease-in-out infinite; }
+.wk-src.busy, .wk-check.busy, .hl-chip.busy, .d-dev.busy { animation: wkpulse 1s ease-in-out infinite; }
 @keyframes wkpulse { 50% { opacity: .45; } }
 .wk-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 4px; }
 .wk-row b { font-size: 18px; } .wk-row small { font-size: 15px; color: var(--ink3); }

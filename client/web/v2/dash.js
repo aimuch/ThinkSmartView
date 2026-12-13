@@ -101,13 +101,19 @@ function devTile(c) {
     `<b>${esc(c.name)}</b></div><div class="dd-r"><span class="dm${api.isOn(c) ? ' d-ok' : ''}">${esc(c.online ? c.summary : '离线')}</span>${sw}</div>${bars.join('')}</button>`;
 }
 function devices() {
-  const v = mi();
-  if (!v || !v.account || !window.miApi) return head('⌂', '常用设备') + '<button class="d-empty" data-open="home">在「家居」里用米家 App 扫码登录，常用设备就会出现在这里</button>';
-  const all = v.rooms.flatMap(r => r.cards);
-  const favs = (v.favorites && v.favorites.length ? v.favorites : all).slice(0, 6);
-  return head('⌂', '常用设备', `米家 · ${all.filter(c => c.online).length} 个在线`) +
-    (favs.length ? `<div class="d-devs">${favs.map(devTile).join('')}</div>` : '<div class="dm">米家里还没有设备</div>');
+  const v = mi(), lightTiles = window.igApi && window.igApi.lightTiles ? window.igApi.lightTiles() : '';
+  const all = v && v.account && window.miApi ? v.rooms.flatMap(r => r.cards) : [];
+  const favs = (v && v.favorites && v.favorites.length ? v.favorites : all).slice(0, 6);
+  if (favs.length) return head('⌂', '常用设备', `米家 · ${all.filter(c => c.online).length} 个在线`) + `<div class="d-devs">${favs.map(devTile).join('')}</div>`;
+  // 米家没登录、或者里面没设备：有蓝牙灯就放蓝牙灯（以前这么大一块只写一句「米家里还没有设备」）
+  if (lightTiles) return head('⌂', '常用设备', '蓝牙灯') + `<div class="d-devs">${lightTiles}</div>` +
+    (v && v.account ? '' : '<button class="d-empty d-empty-sm" data-open="home">＋ 连上米家，家里的灯、插座、空调也放到这里</button>');
+  return head('⌂', '常用设备') + emptyState('⌂', v && v.account ? '米家里还没有设备' : '还没连上米家',
+    v && v.account ? '在米家 App 里加好设备，过一会儿就会出现在这里' : '用米家 App 扫一下码，常用的灯、插座、空调就放在这里，点一下就开关',
+    v && v.account ? '' : '<button class="d-cta" data-open="home">扫码连米家</button>');
 }
+// 空着的时候：图标、一句话、一行说明、一个按钮，放在卡片正中（不是左上角一行小字）
+const emptyState = (ic, title, sub, btn = '') => `<div class="d-blank"><span class="d-blank-ic">${ic}</span><b>${title}</b><span class="dm">${sub}</span>${btn}</div>`;
 function scenes() {
   const x = (ui.scenes && ui.scenes.scenes) || [];
   return head('✦', '场景') + (x.length ? `<div class="d-scenes">${x.slice(0, 4).map(sc => `<button data-scene="${esc(sc.name)}"><b>${esc(sc.name)}</b><span class="dm">${esc(sc.steps)}</span></button>`).join('')}</div>`
@@ -159,9 +165,16 @@ for (const [k, [id]] of Object.entries(CARDS)) {
   el.id = id; el.hidden = true;
   $('dhM').appendChild(el);
 }
+// 「常用设备」在放蓝牙灯（米家没设备）：右边那张「蓝牙灯」卡片就不再放一遍
+function devShowsLights() {
+  const v = mi();
+  const mine = v && v.account && window.miApi ? v.rooms.some(r => r.cards.length) : false;
+  return !mine && !!(window.igApi && window.igApi.lightTiles && window.igApi.lightTiles());
+}
 function shownCards() {
   const list = (ui.looks && ui.looks.dash_cards) || Object.keys(CARDS).map(id => ({ id, on: true }));
-  return list.filter(c => c.on && CARDS[c.id]).map(c => c.id);
+  const ids = list.filter(c => c.on && CARDS[c.id]).map(c => c.id);
+  return ids.includes('dev') && devShowsLights() ? ids.filter(k => k !== 'lights') : ids;
 }
 function placeHome() {
   const ids = shownCards(), key = ids.join(',') + (portrait() ? '|p' : '|l');
@@ -200,9 +213,16 @@ function home() {
 function smart() {
   const v = mi();
   // 家居只放米家（设计画布第 75 块）：智能中枢在工作台里
-  if (!v || !v.account) {
-    set('dHomeRooms', head('⌂', '我的家') + '<button class="d-empty" data-open="home">还没登录米家：点这里扫码</button>');
-    set('dKinds', ''); set('dRooms', ''); set('dSceneBar', '');
+  const pane = document.querySelector('.dash-pane[data-dp="smart"]');
+  const none = !v || !v.account || !v.rooms.some(r => r.cards.length);
+  pane.classList.toggle('empty', none);
+  if (none) {   // 没登录、或者米家里没设备：整页一张卡片说清楚，不再是左边一条窄栏、右边一大片空
+    const lt = window.igApi && window.igApi.lightTiles ? window.igApi.lightTiles() : '';
+    set('dHomeRooms', ''); set('dKinds', ''); set('dSceneBar', '');
+    set('dRooms', `<div class="dc d-blank-card">${!v || !v.account
+      ? emptyState('⌂', '还没连上米家', '用米家 App 扫一下码，家里的灯、插座、空调、窗帘按房间出现在这里，也能直接说「打开客厅的灯」', '<button class="d-cta" data-open="home">扫码连米家</button>')
+      : emptyState('⌂', '米家里还没有设备', '在米家 App 里加好设备，过一会儿就会按房间出现在这里')}</div>` +
+      (lt ? `<div class="dc"><div class="dc-h"><span class="dc-ic">✦</span><b>蓝牙灯</b></div><div class="d-devs wide">${lt}</div></div>` : ''));
     return;
   }
   const all = v.rooms.flatMap(r => r.cards), home = (v.homes || []).find(h => h.id === v.home_id);
