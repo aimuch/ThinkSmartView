@@ -1255,3 +1255,4 @@ body.bt-playing.ap-playing .ap-chip span { display: none; } body.bt-playing.ap-p
 .d-blank-card { flex: 1; min-height: 260px; }
 /* 卡片标题行里的开关一律靠右（「静音」原来紧挨着标题，和别的卡片不一样） */
 .bright-head > .switch { margin-left: auto; flex: none; }
+.d-devs.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }

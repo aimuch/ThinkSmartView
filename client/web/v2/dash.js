@@ -106,7 +106,8 @@ function devices() {
   const favs = (v && v.favorites && v.favorites.length ? v.favorites : all).slice(0, 6);
   if (favs.length) return head('⌂', '常用设备', `米家 · ${all.filter(c => c.online).length} 个在线`) + `<div class="d-devs">${favs.map(devTile).join('')}</div>`;
   // 米家没登录、或者里面没设备：有蓝牙灯就放蓝牙灯（以前这么大一块只写一句「米家里还没有设备」）
-  if (lightTiles) return head('⌂', '常用设备', '蓝牙灯') + `<div class="d-devs">${lightTiles}</div>` +
+  const few = (lightTiles.match(/data-light=/g) || []).length <= 2 ? ' two' : '';   // 只有一两盏：两列，名字放得下
+  if (lightTiles) return head('⌂', '常用设备', '蓝牙灯') + `<div class="d-devs${few}">${lightTiles}</div>` +
     (v && v.account ? '' : '<button class="d-empty d-empty-sm" data-open="home">＋ 连上米家，家里的灯、插座、空调也放到这里</button>');
   return head('⌂', '常用设备') + emptyState('⌂', v && v.account ? '米家里还没有设备' : '还没连上米家',
     v && v.account ? '在米家 App 里加好设备，过一会儿就会出现在这里' : '用米家 App 扫一下码，常用的灯、插座、空调就放在这里，点一下就开关',
