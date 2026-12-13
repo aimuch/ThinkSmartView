@@ -90,3 +90,24 @@ def test_light_readings_go_to_the_status_file(tmp_path, monkeypatch):
     assert json.loads(status.read_text())['lux_at'] == 100.0
     s.report_lux(105.0)
     assert json.loads(status.read_text())['lux'] == 21.6 and len(writes) == 1
+
+
+def test_standby_page_watch_reports_near_without_touching_the_backlight(tmp_path, monkeypatch):
+    """待机页开着（客户端的提示里 "watch": true）：屏幕亮着也量，有人走近只写 near_at，不动背光。"""
+    m = load()
+    hint = tmp_path / 'hint.json'
+    assert m.watch_wanted(str(hint)) is False                    # 没有提示：不量
+    hint.write_text(json.dumps({'watch': True}))
+    assert m.watch_wanted(str(hint)) is True
+    hint.write_text(json.dumps({'watch': 1}))
+    assert m.watch_wanted(str(hint)) is False                    # 只认 true
+    written = []
+    monkeypatch.setattr(m, 'write_status', lambda st, path=None: written.append(dict(st)))
+    d = m.ProximitySensor.__new__(m.ProximitySensor)
+    d.status, d._last_wake_time = {}, 0.0
+    called = []
+    monkeypatch.setattr(m.subprocess, 'run', lambda *a, **k: called.append(a))
+    d.report_near()
+    assert written and written[-1]['near_at'] and not called      # 背光没碰
+    d.report_near()                                              # 冷却中：不重复报
+    assert len(written) == 1

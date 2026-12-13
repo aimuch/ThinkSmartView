@@ -14,6 +14,11 @@ again within a second of every blank. The level then follows slow drift while th
 The voice client can turn this off: "proximity": false in its screen hint (HINT_PATH, the file the
 idle blanker reads). What was measured goes to STATUS_PATH for the client's settings page.
 
+While the client's standby page is up (its hint says "watch": true, 2026-12-13) the sensor also runs with the
+screen on: someone coming near writes "near_at" to STATUS_PATH (no backlight change), and the client takes the
+page from the standby clock to the page the user picked (首页、工作台…). A wake of the dark screen writes
+"near_at" too.
+
 The same chip measures ambient light (system 0.2.19, 设计画布第 74 块): every ALS_EVERY seconds the reading in
 lux goes to STATUS_PATH as "lux" (with "lux_at"), screen on or off. The idle blanker reads it for 关灯熄屏
 (the room went dark: blank; the light came back: wake). The backlight doesn't reach the sensor (the same
@@ -128,6 +133,15 @@ def proximity_wanted(path=HINT_PATH):
             return json.load(f).get("proximity", True) is not False
     except (OSError, ValueError, AttributeError):
         return True
+
+
+def watch_wanted(path=HINT_PATH):
+    """The client's standby page wants to know when someone comes near while the screen is on ("watch": true)."""
+    try:
+        with open(path) as f:
+            return json.load(f).get("watch") is True
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def write_status(status, path=STATUS_PATH):
@@ -311,6 +325,7 @@ class ProximitySensor:
         logger.warning("=== PROXIMITY DETECTED — WAKING SCREEN ===")
         self._last_wake_time = now
         self.status["last_wake"] = int(now)
+        self.status["near_at"] = round(now, 1)
         write_status(self.status)
 
         # Restore backlight via sudo tee.
@@ -326,6 +341,16 @@ class ProximitySensor:
                 logger.warning(f"sudo tee backlight failed (rc={r.returncode}): {r.stderr.strip()}")
         except Exception as e:
             logger.warning(f"Backlight write failed: {e}")
+
+    def report_near(self):
+        """Someone came near while the screen is on and the standby page watches: tell the client (no backlight)."""
+        now = time.time()
+        if now - self._last_wake_time < WAKE_COOLDOWN:
+            return
+        logger.info("someone came near the standby page")
+        self._last_wake_time = now
+        self.status["near_at"] = round(now, 1)
+        write_status(self.status)
 
     def run(self):
         """Main daemon loop"""
@@ -367,6 +392,15 @@ class ProximitySensor:
                                 logger.warning(f"PROXIMITY: {prox} counts (nobody-here level {self.gate.baseline:.0f}, "
                                                f"threshold {self.gate.threshold}) — triggering wake")
                                 self.trigger_wake()
+
+                    # Screen on with the standby page up: watch too, but only tell the client
+                    elif watch_wanted() and not screen_blanked(brightness):
+                        if not self.sensor_enabled:
+                            self.enable_sensor()
+                            self.calibrate()
+                        prox = self.read_proximity()
+                        if prox is not None and self.gate.feed(prox):
+                            self.report_near()
 
                     # Screen is ON (brightness > BLANK_BRIGHTNESS), or 走近亮屏 is off
                     else:
