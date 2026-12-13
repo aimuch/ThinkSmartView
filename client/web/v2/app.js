@@ -3586,3 +3586,11 @@ $('tzList').addEventListener('click', async e => {
   else { b.disabled = false; toast(r.error || '没改成', 'error'); }
 });
 document.addEventListener('click', e => { if (e.target.closest('#setNav button[data-pane="system"]') || e.target.closest('#btnSettings')) tzLoad(); }, true);
+
+/* 设置里那几张要问一下才知道显不显示、长什么样的卡片，页面一打开就先问好：点开设置时它们已经在原位，不会过半秒才冒出来、
+   把下面的卡片往下推一大截（2026-12-13 书房逐帧实测：USB 卡片 327 毫秒才出来，整页长了 278 像素）。开着设置时照旧定时刷新 */
+// 语音（音色表）、网络（DNS 和代理）、家人（对讲）几页同样：先取一次，点进去时内容已经排好，再刷新也只是原地换字
+if (DEMO === null) setTimeout(() => {
+  loadUsb(); tzLoad(); loadVoice().catch(() => {}); ncLoad();
+  if (typeof loadCallInfo === 'function') loadCallInfo();
+}, 1500);

@@ -197,7 +197,7 @@ body[data-state="listening"] .mic-ring { opacity: .75; }
 
 /* ---- right side: welcome / conversation ---- */
 .side { position: relative; min-height: 0; }
-.welcome, .convo { position: absolute; inset: 0; transition: opacity .35s ease; }
+.welcome, .convo { position: absolute; inset: 0; }   /* 首页右边整块换：直接换，不淡入淡出（同上） */
 .fresh .convo, body:not(.fresh) .welcome { opacity: 0; pointer-events: none; }
 
 /* 放得下就上下居中；放不下从顶上排，多出来的在下面（justify-content: center 会往上溢出、时钟压到顶上的页签） */
@@ -262,9 +262,10 @@ body[data-state="listening"] .mic-ring { opacity: .75; }
 
 /* ---- model sheet ---- */
 .sheet { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; padding: 30px 36px 36px;
-         background: linear-gradient(160deg, var(--sheet1, #0d1433), var(--sheet2, #060a18)); opacity: 0; pointer-events: none; transition: opacity .18s; }
-/* 打开时只淡入、不再往上滑 12～18 像素：设备上是 CPU 画的，打开那几帧一帧要 130 多毫秒，滑动只画得出三下，看起来是「晃一下」
-   （书房实测，2026-12-13） */
+         background: linear-gradient(160deg, var(--sheet1, #0d1433), var(--sheet2, #060a18)); opacity: 0; pointer-events: none; }
+/* 盖满整屏的层一帧出现、一帧消失，不淡入、不滑动（2026-12-13，书房逐帧实测）：屏幕网页是 CPU 画的，打开那几帧一帧要 130 多毫秒，
+   0.18 秒的淡入正好画出一帧半透明（首页和设置叠在一起）＝「闪一下」，往上滑 12 像素只画出三下＝「晃一下」。
+   小的东西（提示条、按钮、开关）照常有动画；整屏的规矩在 tests/test_page_scripts.py 里查着 */
 .sheet.on { opacity: 1; pointer-events: auto; }
 .sheet-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 26px;
              }
@@ -561,7 +562,7 @@ body:not([data-state="idle"]) .slide-dot { animation: slide-dot 1.1s ease-in-out
 .h-power.on { color: #2a1800; border: 0; background: linear-gradient(135deg, #ffe2a8, var(--warn)); }
 .h-power:active { transform: scale(.92); }
 .h-detail, .h-confirm { position: fixed; inset: 0; z-index: 26; display: grid; place-items: center; background: #02040ccc;
-                        opacity: 0; pointer-events: none; transition: opacity .2s; }
+                        opacity: 0; pointer-events: none; }
 .h-detail.on, .h-confirm.on { opacity: 1; pointer-events: auto; }
 .h-confirm { z-index: 27; }
 .h-detail-card { width: 760px; max-width: calc(100vw - 48px); max-height: calc(100vh - 60px); overflow-y: auto; scrollbar-width: none;
@@ -726,7 +727,7 @@ body[data-theme="dawn"] .svc-warn, body[data-theme="candy"] .svc-warn, body[data
 .msg.tag .ts { position: static; margin-left: 4px; }
 
 /* 拍照问答 (设计画布第 7 块) */
-.photo-ov { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: var(--scrim, #050813e6); animation: photo-in .2s ease-out; }
+.photo-ov { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: var(--scrim, #050813e6); }
 @keyframes photo-in { from { opacity: 0; } to { opacity: 1; } }
 .photo-ov[hidden] { display: none; }
 .photo-sheet { width: min(980px, 92vw); display: flex; gap: 56px; align-items: center; padding: 48px 52px; border-radius: 36px; background: var(--pop, #0b1128); border: 1.5px solid var(--line); }
@@ -916,7 +917,7 @@ body.screen-dark * { animation-play-state: paused !important; }
 .wk-msg { margin: 0; font-size: 16px; line-height: 1.6; color: var(--ink2); word-break: break-all; }
 .wk-screen { position: absolute; inset: 0; border-radius: 22px; overflow: hidden; background: var(--card, #0d1430); }
 .wk-screen[hidden], .wk-screen iframe[hidden] { display: none; }
-.wk-screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; transition: opacity .25s ease; }
+.wk-screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; }   /* 机柜页加载好了一下子出来，不淡入 */
 .wk-screen iframe.ready { opacity: 1; }
 .wk-screen-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; color: #9aa4c8; font-size: 18px; }
 @media (orientation: portrait) {

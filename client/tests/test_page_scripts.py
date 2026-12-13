@@ -75,3 +75,20 @@ def test_hidden_always_hides():
     """写了 hidden 就一定藏：带 display 的样式会盖掉浏览器自带的 [hidden]（「锁住」按钮、纯黑屏保都出过这个错）。"""
     css = (V2 / 'app.css').read_text()
     assert '[hidden] { display: none !important; }' in css
+
+
+def test_full_screen_layers_do_not_fade_or_slide():
+    """盖满整屏的层一帧出现、一帧消失（2026-12-13）：屏幕网页是 CPU 画的，开头几帧一帧 130 多毫秒，整屏淡入会画出一帧
+    半透明（两页叠在一起，像「闪一下」），滑动只画出两三下（像「晃一下」）。工作台、设置都犯过。只有慢慢变的氛围
+    （温柔叫醒的光、背景光晕）不算。"""
+    import re
+    ambient = {'.gentle-glow', 'body::before', 'body.identify::after'}
+    bad = []
+    for name in ('app.css', 'looks.css'):
+        css = re.sub(r'/\*.*?\*/', '', (V2 / name).read_text(), flags=re.S)
+        for sel, body in re.findall(r'([^{}]+)\{([^{}]*)\}', css):
+            sel = ' '.join(sel.split())
+            full = 'position: fixed' in body and re.search(r'inset:\s*0\b', body)
+            if (full or sel.startswith('.sheet')) and sel not in ambient and re.search(r'\b(transition|animation)\s*:', body):
+                bad.append(f'{name}: {sel}')
+    assert not bad, bad
