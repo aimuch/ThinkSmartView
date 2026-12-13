@@ -72,7 +72,7 @@ DEFAULTS = {
     # 待机页 (设计画布第 10 块): after this long idle, a big clock, the weather and the family album
     # 家庭相册在网关上（设计画布第 66 块）：source hub|local|none、放哪些相册、样式、多久换一张、顺序、睡眠时段放不放；updated 是本机改的时间
     'standby': {'enabled': True, 'minutes': 2, 'album': True, 'source': 'hub', 'albums': None, 'style': 'corner',
-                'interval': 15, 'order': 'shuffle', 'night': 'clock', 'updated': 0},
+                'interval': 15, 'order': 'shuffle', 'night': 'clock', 'near': 'stay', 'updated': 0},
     'gentle_wake': {'enabled': False, 'minutes': 10, 'birds': True},   # 温柔叫醒 (gentle.py)
     'auto_update': False,   # 凌晨自动更新（来自 fubin0478/thinksmart-view）：03:30-04:30 空闲时装检查到的新版本
     'scenes': [],         # 场景口令 (daily.py): [{'name': '我出门了', 'steps': '…'}]

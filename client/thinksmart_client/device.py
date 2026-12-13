@@ -88,6 +88,7 @@ class Screen:
         self.dark_lux = None         # 关灯熄屏 (设计画布第 74 块): lux at or below which the room is dark; None: off
         self._seq = time.time_ns()   # unique across client restarts
         self._black = None           # 时钟屏保「纯黑」: (seq, at) of the last request; the hint carries it for a few seconds
+        self.near_watch = False      # 待机页开着、选了「有人走近时」去哪页: the proximity daemon watches with the screen on too
 
     def hold(self):
         if self.held is not True:
@@ -167,6 +168,13 @@ class Screen:
         self._black = (time.time_ns(), time.time())
         self._write(activity=False)
 
+    def watch_near(self, on):
+        """The standby page is up and wants to know when someone comes near (system 0.2.30: "watch" in the hint;
+        the proximity daemon writes near_at to PROXIMITY_STATUS)."""
+        if self.near_watch != bool(on):
+            self.near_watch = bool(on)
+            self._write(activity=False)
+
     def blank_after(self, seconds):
         if self.idle != seconds:
             self.idle = seconds
@@ -177,6 +185,8 @@ class Screen:
             self._seq += 1
         hint = {'hold': bool(self.held or self.ringing or self.showing or self.watching), 'dim': self.dimmed, 'seq': self._seq,
                 'brightness': self.level, 'idle': self.idle, 'proximity': self.proximity, 'blank': self.blank}
+        if self.near_watch:
+            hint['watch'] = True
         if self.dark_lux:
             hint['dark_lux'] = self.dark_lux
         if self._black and time.time() - self._black[1] < 10:   # only while fresh: a client restart must not blank

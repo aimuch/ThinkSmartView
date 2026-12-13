@@ -321,3 +321,19 @@ def test_standby_uses_the_hub_album(tmp_path, monkeypatch):
         await c.set_standby(source='none')
         assert c.standby_view()['show'] == [] and c.standby_view()['album'] is False
     asyncio.run(run())
+
+
+def test_standby_near_choice(tmp_path, monkeypatch):
+    """待机时有人走近去哪一页（2026-12-13）：默认保持屏保，只认那几页。"""
+    c = make_client(tmp_path, monkeypatch)
+
+    async def run():
+        v = c.standby_view()
+        assert v['near'] == 'stay' and set(v['near_choices']) == {'stay', 'home', 'smart', 'plan', 'tools', 'work'}
+        v = await c.set_standby(near='work')
+        assert v['near'] == 'work' and json.loads(config.PATH.read_text())['standby']['near'] == 'work'
+        with pytest.raises(ValueError):
+            await c.set_standby(near='settings')
+        await c.set_standby(near='stay')
+        assert 'standby' not in json.loads(config.PATH.read_text())     # back to the default
+    asyncio.run(run())

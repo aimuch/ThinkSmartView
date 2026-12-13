@@ -1186,6 +1186,10 @@ function renderStandbyCard() {
     `<button data-alb="${esc(id)}" class="${(id ? (st.albums || []).includes(id) : !st.albums) ? 'on' : ''}">${esc(n)}</button>`).join('');
   $('sbStyleRow').hidden = false;
   $('sbIntRow').hidden = src === 'none' || SB_FACES.includes(st.style);
+  const dash = ui.looks && ui.looks.layout === 'dashboard';
+  $('sbNear').innerHTML = Object.entries(st.near_choices || { stay: '保持屏保' })
+    .filter(([k]) => dash || !['smart', 'plan'].includes(k) || st.near === k)     // 经典首页没有家居、日程两页
+    .map(([k, n]) => `<button data-near="${k}" class="${(st.near || 'stay') === k ? 'on' : ''}">${n}</button>`).join('');
   $('sbStyle').innerHTML = SB_STYLE.map(([k, n]) => `<button data-sty="${k}" class="${(st.style || 'corner') === k ? 'on' : ''}">${n}</button>`).join('');
   $('sbInterval').innerHTML = [10, 15, 30, 60].map(v => `<button data-int="${v}" class="${(st.interval || 15) === v ? 'on' : ''}">${v < 60 ? v + ' 秒' : '1 分钟'}</button>`).join('');
   $('sbAlbumSub').textContent = src === 'hub' ? (hub.total ? `网关相册：这台存了 ${hub.count} 张（共 ${hub.total} 张）${st.photos.length ? `；下面是这台自己的 ${st.photos.length} 张，网关后台能收进全家的相册` : ''}`
@@ -1193,6 +1197,7 @@ function renderStandbyCard() {
     : src === 'local' ? (st.photos.length ? `这台自己的 ${st.photos.length} 张照片` : '还没有照片，用手机传几张') : '';
   $('sbThumbs').innerHTML = st.photos.map(u => `<button data-del="${esc(u.split('/').pop())}" class="${sb.armed === u.split('/').pop() ? 'armed' : ''}"><img src="${esc(u)}" alt="" loading="lazy"></button>`).join('');
   $('sbAdd').hidden = st.photos.length >= st.max;
+  nearWatch();
   if (st.want && st.want !== sb.want) { sb.want = st.want; if (Date.now() - st.want < 120000) sb.pending = Date.now(); }   // 说了「放相册」
 }
 async function setStandby(body) {
@@ -1211,6 +1216,7 @@ $('sbAlbums').addEventListener('click', e => {
   const next = !id ? null : cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id];
   setStandby({ albums: next && next.length ? next : null });
 });
+$('sbNear').addEventListener('click', e => { const b = e.target.closest('[data-near]'); if (b) setStandby({ near: b.dataset.near }); });
 $('sbMinutes').addEventListener('click', e => { const b = e.target.closest('[data-m]'); if (b) setStandby({ minutes: Number(b.dataset.m) }); });
 $('sbThumbs').addEventListener('click', e => {
   const b = e.target.closest('[data-del]');
@@ -1225,10 +1231,28 @@ function standbyBusy() {
   return st.state !== 'idle' || (ui.gentle && ui.gentle.active) || document.querySelector('.sheet.on, .h-detail.on, .h-confirm.on') || ui.photo || (ui.cook && ui.cook.on) || !$('qrOv').hidden
     || (ui.alarms && ui.alarms.ringing) || ww.holding || bc.holding || (typeof slides !== 'undefined' && slides.show);
 }
+function nearWatch() {
+  const want = !!(sb.shown && ui.standby && ui.standby.near && ui.standby.near !== 'stay');
+  // 变了就说；看着的时候每分钟再说一次（客户端重启过，屏幕提示里的 watch 就没了）
+  if (DEMO !== null || (want === sb.watching && !(want && Date.now() - (sb.watchAt || 0) > 60000))) return;
+  sb.watching = want; sb.watchAt = Date.now();
+  postJson('/api/near-watch', { on: want }).catch(() => { sb.watching = null; });
+}
+// 待机时接近传感器看到有人走近（系统层写 near_at，客户端发 near 事件）：去「有人走近时」选的那页
+function goNear() {
+  const t = ui.standby && ui.standby.near;
+  if (!sb.shown || !t || t === 'stay') return;
+  showStandby(false);
+  sb.last = Date.now();
+  if (t === 'work') { if (window.openWork) window.openWork(true); return; }
+  if (window.dashTab && window.dashTab(t)) return;
+  if (t === 'tools' && window.openTools) window.openTools(true);   // 经典首页：工具箱盖上来；家居、日程就是首页
+}
 function showStandby(on) {
   if (on === sb.shown) return;
   sb.shown = on;
   $('standby').hidden = !on;
+  nearWatch();
   clearInterval(sb.timer); clearInterval(sb.clock);
   if (on) {
     sb.face = null; renderClock(); nextPhoto();
@@ -1341,6 +1365,7 @@ setInterval(() => {
   if (sb.pending && st && !standbyBusy()) { sb.pending = 0; sb.last = 0; if (!sb.shown) { showStandby(true); sb.forced = true; } return; }
   if (!st || (!st.enabled && !sb.forced) || standbyBusy()) { sb.last = Math.max(sb.last, standbyBusy() ? Date.now() : 0); if (sb.shown) showStandby(false); return; }
   if (!sb.shown && Date.now() - sb.last > st.minutes * 60000) showStandby(true);
+  nearWatch();
 }, 1000);
 
 /* ---- 温柔叫醒（gentle.py，设计画布第 46 块）：设置卡片、叫醒中的那一条；叫醒中碰屏幕就停 ---- */
@@ -3494,6 +3519,7 @@ async function loadDays() {
 }
 document.addEventListener('click', e => { const b = e.target.closest('#nextAlarms [data-days], #dash [data-days]'); if (b && window.openTools) window.openTools(true, b.dataset.days); });
 handlers.countdowns = () => loadDays();
+handlers.near = () => goNear();
 setTimeout(loadDays, 3000);
 setInterval(loadDays, 5 * 60000);
 

@@ -85,6 +85,8 @@ DARK_LEVEL = 10
 HUB_ALBUM = Path.home() / '.local' / 'share' / 'thinksmart-client' / 'album-hub'   # 网关家庭相册的缓存（设计画布第 66 块）
 STUDY_LOG = Path.home() / '.local' / 'share' / 'thinksmart-client' / 'study'   # 学习陪伴：每天的文字记录
 STANDBY_MINUTES = (1, 2, 5, 10)
+# 待机时有人走近（接近传感器）：留在待机，还是去哪一页（2026-12-13）
+STANDBY_NEAR = {'stay': '保持屏保', 'home': '首页', 'smart': '家居', 'plan': '日程', 'tools': '工具', 'work': '工作台'}
 HALT_AFTER = 3           # seconds to read "正在关机 … 等 10 秒再拔" before the screen goes dark
 UPDATE_BUSY = ('preparing', 'downloading', 'installing', 'testing', 'rolling_back')
 # installing for a page request, or finishing an interrupted one at boot (self-test, rollback)
@@ -1826,15 +1828,19 @@ class Client:
             random.Random(datetime.date.today().isoformat()).shuffle(rest)
             hub = first + rest
         show = [] if s['source'] == 'none' else hub or local   # 网关的还没取到时先放本机的
-        return {**s, 'album': s['source'] != 'none', 'choices': STANDBY_MINUTES, 'photos': [x['u'] for x in local], 'max': ALBUM_MAX,
+        return {**s, 'album': s['source'] != 'none', 'choices': STANDBY_MINUTES, 'near_choices': STANDBY_NEAR, 'photos': [x['u'] for x in local], 'max': ALBUM_MAX,
                 'show': show, 'hub': {'albums': ha.albums, 'count': len(ha.cached()), 'total': ha.total, 'synced': int(ha.synced)} if ha else None,
                 'want': getattr(self, 'album_want', 0)}
 
     def publish_standby(self):
         self.events.publish('standby', self.standby_view())
 
-    async def set_standby(self, enabled=None, minutes=None, album=None, **more):
+    async def set_standby(self, enabled=None, minutes=None, album=None, near=None, **more):
         s = self.standby_settings()
+        if near is not None:
+            if near not in STANDBY_NEAR:
+                raise ValueError('有人走近时只能是：' + '、'.join(STANDBY_NEAR.values()))
+            s['near'] = near
         if enabled is not None:
             s['enabled'] = bool(enabled)
         if album is not None:     # 老的开关：关了就是不放照片
@@ -1857,6 +1863,17 @@ class Client:
         if changed and getattr(self, 'hub_album', None):
             bg.spawn(self.hub_album.push(s))
         return self.standby_view()
+
+    async def _near_loop(self):
+        """接近传感器在待机页开着时（或熄屏时）看到有人走近：系统层写 near_at，这里转给页面（「有人走近时」去选好的那页）。"""
+        last = (proximity_status() or {}).get('near_at') or 0
+        while True:
+            await asyncio.sleep(0.5)
+            at = (proximity_status() or {}).get('near_at') or 0
+            if at and at != last:
+                last = at
+                if time.time() - at < 5:
+                    self.events.publish('near', {'at': at})
 
     async def _album_loop(self):
         """网关的家庭相册：10 分钟同步一次；改了设置、后台点了「收进相册」时提前。"""
@@ -2474,6 +2491,7 @@ class Client:
         bg.forever(self._alert_loop)
         bg.forever(self._integrations_loop)
         bg.forever(self._album_loop)
+        bg.forever(self._near_loop)
         bg.forever(self.device_backup.loop)
         bg.forever(self._dark_loop)
         bg.forever(self._offline_clips_loop)

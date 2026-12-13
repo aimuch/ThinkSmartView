@@ -148,3 +148,15 @@ def test_black_goes_to_the_hint_only_while_fresh(hint, monkeypatch):
     monkeypatch.setattr(device.time, 'time', lambda: now + 11)
     s.brightness(40)
     assert 'black' not in hint()
+
+
+def test_standby_page_asks_the_proximity_daemon_to_watch(hint):
+    """待机页开着、选了「有人走近时」去哪页：提示里带 watch，接近传感器亮屏时也看着（系统层 0.2.30）。"""
+    s = device.Screen()
+    s.release()
+    assert 'watch' not in hint()
+    s.watch_near(True)
+    assert hint()['watch'] is True
+    seq = hint()['seq']
+    s.watch_near(False)
+    assert 'watch' not in hint() and hint()['seq'] == seq             # 不算有人碰过屏幕

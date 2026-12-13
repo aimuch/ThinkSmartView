@@ -447,6 +447,7 @@ setInterval(() => {
   if (++n % 2 === 0) render(false);
   if (n % 30 === 0) loadCost();
 }, 1000);
+window.dashTab = t => { if (!on()) return false; D.talk = false; setTab(t); return true; };   // 待机时有人走近：去选好的那页
 window.dashRender = () => { loadCost(); D.placed = ''; render(true); };
 window.dashMedia = () => { if (on() && shownCards().includes('media')) set('dMedia', media()); };   // 放歌换了一首：只重画这张卡片
 addEventListener('resize', () => { D.placed = ''; roomWidth(); render(true); });

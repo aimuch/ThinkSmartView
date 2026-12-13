@@ -947,13 +947,22 @@ def make_app(client: Client):
         keys = ('enabled', 'minutes', 'birds')
         return web.json_response({'ok': True, 'gentle': client.set_gentle(**{k: body[k] for k in keys if k in body})})
 
+    async def near_watch(request):
+        """待机页开着、选了「有人走近时」去哪页：{"on": true} 让接近传感器亮屏时也看着（系统层 0.2.30 起）。"""
+        try:
+            on = (await request.json()).get('on') is True
+        except Exception:
+            on = False
+        client.screen.watch_near(on)
+        return web.json_response({'ok': True, 'watch': on})
+
     async def standby_set(request):
         body = await request.json()
 
         async def change():
             if body.get('delete'):
                 return {'standby': await client.album_delete(str(body['delete']))}
-            keys = ('enabled', 'minutes', 'album', 'source', 'albums', 'style', 'interval', 'order', 'night')
+            keys = ('enabled', 'minutes', 'album', 'source', 'albums', 'style', 'interval', 'order', 'night', 'near')
             return {'standby': await client.set_standby(**{k: body[k] for k in keys if k in body})}
         return await wake_call(change)
 
@@ -1089,6 +1098,7 @@ def make_app(client: Client):
     app.router.add_post('/api/cook/stop', cook_stop)
     app.router.add_post('/api/cook/timer', cook_timer)
     app.router.add_post('/api/standby', standby_set)
+    app.router.add_post('/api/near-watch', near_watch)
     app.router.add_post('/api/gentle', gentle_set)
     app.router.add_get('/api/usb', usb_get)
     app.router.add_post('/api/focus', focus_set)
