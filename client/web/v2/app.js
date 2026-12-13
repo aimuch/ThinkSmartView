@@ -8,11 +8,12 @@ const DEMO = new URLSearchParams(location.search).get('demo');   // null when no
 if (DEMO !== null && /[?&]still\b/.test(location.search)) document.documentElement.classList.add('still');
 
 /* ---- 触摸：一碰就有反应，顺便量一量点下去要多久才看见变化 ----
-   WebKitGTK 在触摸屏上要等手指抬起才补鼠标按下、松开、点击，:active 那时才亮。手指一落下就给按钮加 pressing
-   （app.css：变淡一点），抬起或滑走就去掉。每 20 次点按把「抬手到 click」「click 到画出下一帧」「事件排队」的中位数和
+   WebKitGTK 在触摸屏上要等手指抬起才补鼠标按下、松开、点击（系统层的 tapguard.js 现在抬手就发 click、丢掉补来的那组）。
+   手指一落下就给按钮加 pressing（app.css：变淡一点，按下的样式都写在 .pressing 上，不用 :active），抬起或滑走就去掉。每 20 次点按把「抬手到 click」「click 到画出下一帧」「事件排队」的中位数和
    90% 分位写进客户端日志（kind: taps），设备上有没有卡、卡在哪一段，看日志就知道。 */
 (() => {
-  const HIT = 'button, [role="button"], [role="switch"], a[href], label, .card, .h-tile, .d-tl, .d-todo, .chip';
+  const HIT = 'button, [role="button"], [role="switch"], a[href], label, .card, .h-tile, .d-tl, .d-todo, .chip, .d-dev, .d-room, .d-note, ' +
+    '.hd-tile, .wk-src, .dk-src, .pk-t, .home-work, .hl-chip, [data-dev], [data-light], [data-app], [data-scene], [data-check], [data-days]';
   let held = null, up = 0, lag = 0;
   const rec = { up: [], frame: [], lag: [] };
   const release = () => { if (held) { held.classList.remove('pressing'); held = null; } };

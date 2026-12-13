@@ -92,3 +92,16 @@ def test_full_screen_layers_do_not_fade_or_slide():
             if (full or sel.startswith('.sheet')) and sel not in ambient and re.search(r'\b(transition|animation)\s*:', body):
                 bad.append(f'{name}: {sel}')
     assert not bad, bad
+
+
+def test_no_scaling_on_press():
+    """按下时不缩放、不用 :active（2026-12-13）：WebKitGTK 抬手后补来的鼠标「按下」落在手指下面刚换上来的按钮上
+    （点开设置后正好是右上角的 ✕），让它缩一下、弹回、再缩一下＝「点开时晃一下」。按下的样式写在 .pressing 上。"""
+    import re
+    bad = []
+    for name in ('app.css', 'looks.css'):
+        css = re.sub(r'/\*.*?\*/', '', (V2 / name).read_text(), flags=re.S)
+        for sel, body in re.findall(r'([^{}]+)\{([^{}]*)\}', css):
+            if ':active' in sel and ('transform' in body or '.wk-grip' not in sel):
+                bad.append(f"{name}: {' '.join(sel.split())}")
+    assert not bad, bad
