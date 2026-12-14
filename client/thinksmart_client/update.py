@@ -60,6 +60,7 @@ class Maintenance:
     def __init__(self):
         self.phase = Phase.READY
         self.power_task = None
+        self.reboot = False
         self.queued_until = 0
         self.previous_job = None
 
@@ -74,7 +75,7 @@ class Maintenance:
 
     def submit(self, action, version='', system=''):
         if self.phase in (Phase.CHECKING_POWER, Phase.HALTING):
-            return {'ok': False, 'error': '正在关机，暂时不能更新'}
+            return {'ok': False, 'error': '正在关机或重启，暂时不能更新'}
         status = read()
         if self.pending(status) or (status.get('job') or {}).get('state') in BUSY:
             return {'ok': False, 'error': '更新任务已在进行中'}

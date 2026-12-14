@@ -183,6 +183,18 @@ def device(page, folder):
     page.wait_for_function("screenNow().view === 'vidOv'")
     page.goto(ORIGIN + '/?demo=idle&upd=both&still')
     page.wait_for_selector('#settings.on .set-pane.on[data-pane="system"]')
+    # 仅演示页，切换关机/重启必须分别确认，收到失败事件释放遮罩。
+    assert page.evaluate("DEMO !== null")
+    page.tap('#powerBtn')
+    page.wait_for_selector('#powerBtn.armed')
+    page.tap('#rebootBtn')
+    page.wait_for_selector('#rebootBtn.armed')
+    assert page.locator('#powerBtn').inner_text() == '关机'
+    page.evaluate("handlers.power({state:'reboot'})")
+    page.wait_for_function("screenNow().view === 'powerOff' && !$('rebootBtn').classList.contains('armed')")
+    assert '正在重启' in page.locator('#powerOff').inner_text()
+    page.evaluate("handlers.power({state:'failed'})")
+    page.wait_for_function("screenNow().view === 'settings/system'")
     # 已关闭或已替换的 SSE 消息、心跳、错误不能修改新页面。
     assert page.evaluate("""() => {
       const original = window.EventSource;

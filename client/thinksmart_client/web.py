@@ -512,8 +512,11 @@ def make_app(client: Client):
     async def health(_request):
         return web.json_response({'version': __version__, **client.health()})
 
-    async def power_off(_request):
-        return web.json_response(await client.power_off())
+    async def power_off(request):
+        if request.content_type != 'application/json' or request.headers.get('Origin') not in (
+                None, f'{request.scheme}://{request.host}'):
+            raise web.HTTPForbidden()
+        return web.json_response(await client.power_off(reboot=request.path == '/api/reboot'))
 
     async def network(_request):
         return web.json_response({'ip': local_ip(), 'admin': getattr(client, 'hub_admin', None)})
@@ -1143,6 +1146,7 @@ def make_app(client: Client):
     app.router.add_get('/api/health', health)
     app.router.add_get('/api/network', network)
     app.router.add_post('/api/power-off', power_off)
+    app.router.add_post('/api/reboot', power_off)
     app.router.add_post('/api/update/check', update_check)
     app.router.add_post('/api/update/install', update_install)
     # 工具箱（科学计算、英语词典、课程表、汇率、世界时钟、吃药提醒；来自 fubin0478/thinksmart-view）

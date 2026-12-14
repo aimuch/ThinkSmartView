@@ -179,24 +179,52 @@ renderClear();
 
 $('btnSettings').addEventListener('click', () => $('settings').classList.add('on'));
 
-// 关机: halts the system (it stays dark with the power cable in), so unplugging can't damage it
-let powerArmed = 0;
+// 关机和重启分别确认。换动作、离开系统设置或超时都撤销上次确认。
+let powerChoice = null, powerTimer, powerBusy = false;
+const powerActions = [
+  {button: $('rebootBtn'), label: '重启', path: '/api/reboot', hint: '设备将重新启动，请保持电源连接'},
+  {button: $('powerBtn'), label: '关机', path: '/api/power-off', hint: '关机后需要拔掉电源，等 30 秒再插上才能开机'}
+];
 function renderPower() {
-  $('powerBtn').textContent = Date.now() - powerArmed < 5000 ? '确认关机' : '关机';
-  $('powerBtn').classList.toggle('armed', Date.now() - powerArmed < 5000);
-}
-$('powerBtn').addEventListener('click', async () => {
-  if (Date.now() - powerArmed > 5000) {
-    powerArmed = Date.now();
-    renderPower();
-    setTimeout(renderPower, 5100);
-    return toast('关机后要拔掉电源，等 30 秒再插上才会开机，再点一下「确认关机」');
+  for (const action of powerActions) {
+    const armed = action === powerChoice?.action;
+    action.button.disabled = powerBusy;
+    action.button.textContent = (armed ? '确认' : '') + action.label;
+    action.button.classList.toggle('armed', armed);
   }
-  powerArmed = 0;
+}
+function disarmPower() {
+  clearTimeout(powerTimer);
+  powerChoice = null;
   renderPower();
-  if (DEMO !== null) return toast('演示模式不会真的关机');
-  const r = await (await post('/api/power-off', {}))?.json?.();
-  if (!r || !r.ok) toast((r && r.error) || '没能关机', 'error');
+}
+for (const action of powerActions) action.button.addEventListener('click', async () => {
+  if (powerBusy) return;
+  const now = performance.now();
+  if (powerChoice?.action !== action || now - powerChoice.at >= 5000) {
+    disarmPower();
+    powerChoice = {action, at:now};
+    renderPower();
+    powerTimer = setTimeout(disarmPower, 5000);
+    return toast(action.hint + '。再点一次「确认' + action.label + '」');
+  }
+  if (now - powerChoice.at < 350) return; // ignore a double tap
+  disarmPower();
+  if (DEMO !== null) return toast('演示模式不会真的' + action.label);
+  powerBusy = true;
+  renderPower();
+  try {
+    const r = await (await post(action.path, {}))?.json?.();
+    if (!r?.ok) toast(r?.error || '没能' + action.label, 'error');
+  } catch (e) {
+    toast('未收到设备确认，请查看屏幕状态', 'error');
+  } finally {
+    powerBusy = false;
+    renderPower();
+  }
+});
+document.addEventListener('screenchange', e => {
+  if (powerChoice && (!e.detail.visible || e.detail.view !== 'settings/system')) disarmPower();
 });
 $('settingsClose').addEventListener('click', () => {
   $('settings').classList.remove('on');
@@ -265,7 +293,7 @@ const SET_ICONS = {
 };
 const SET_GROUPS = [
   ['设备', [['screen', '屏幕和声音', '屏幕声音', '亮度、音量、熄屏、方向'], ['looks', '外观', '外观', '主题、形象、首页、待机页'],
-            ['net', '网络', '网络', 'WiFi、蓝牙音箱、本机 IP'], ['system', '系统', '系统', '性能、更新、关机']]],
+            ['net', '网络', '网络', 'WiFi、蓝牙音箱、本机 IP'], ['system', '系统', '系统', '性能、更新、重启和关机']]],
   ['日常', [['alarms', '闹钟和作息', '闹钟作息', '闹钟提醒、睡眠时段、天气播报、定时任务'], ['home', '家居', '家居', '米家、场景口令、主动告警'],
             ['life', '生活', '生活', '清单、媒体、电台和助眠声']]],
   ['家人', [['family', '家人', '家人', '家人声音、留言'], ['kids', '孩子和学习', '孩子学习', '儿童模式、学一学、最近 7 天']]],

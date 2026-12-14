@@ -78,6 +78,7 @@ SPEECH_RMS = 0.005
 # halt, not poweroff: with the power cable in, the board powers straight back on after a poweroff;
 # halted it stays dark with the file systems unmounted, so the cable can be pulled safely
 HALT = ('sudo', '-n', 'systemctl', 'halt')
+REBOOT = ('sudo', '-n', 'systemctl', 'reboot')
 CARD_TITLE_MAX, CARD_TEXT_MAX, CARD_IMAGES_MAX, CARDS_MAX = 80, 12000, 6, 30
 CARDS = Path.home() / '.local' / 'share' / 'thinksmart-client' / 'cards.json'
 PHOTOS = Path.home() / '.local' / 'share' / 'thinksmart-client' / 'photos'   # 拍照问答 (photo_start)
@@ -3413,15 +3414,18 @@ class Client:
                 return {'ok': False, 'error': '请在响铃、通话或门口画面结束后更新'}
         return self.maintenance.submit(action, version, system)
 
-    async def power_off(self):
+    async def power_off(self, *, reboot=False):
         # A second tap shares the result, including a refusal. HTTP cancellation cannot strand the cover.
         m = self.maintenance
+        if m.phase in (update.Phase.CHECKING_POWER, update.Phase.HALTING) and m.reboot != reboot:
+            return {'ok': False, 'error': '正在处理另一项电源操作'}
         if m.power_task and not m.power_task.done():
             return await asyncio.shield(m.power_task)
         if m.phase == update.Phase.HALTING:
             return {'ok': True}
         if m.pending(update.read()):
-            return {'ok': False, 'error': '已请求安装，更新完再关机'}
+            return {'ok': False, 'error': '已请求安装，更新完再操作'}
+        m.reboot = reboot
         m.phase = update.Phase.CHECKING_POWER
         m.power_task = asyncio.create_task(self._begin_halt())
         return await asyncio.shield(m.power_task)
@@ -3433,11 +3437,13 @@ class Client:
             # before the updater published its first status.
             job = update.read().get('job') or {}
             if (job.get('state') in update.BUSY or update.REQUESTS.is_dir()) and await self._update_running():
-                return {'ok': False, 'error': '正在更新，更新完再关机'}
+                return {'ok': False, 'error': '正在更新，更新完再操作'}
             if m.pending(update.read()):
-                return {'ok': False, 'error': '已请求安装，更新完再关机'}
+                return {'ok': False, 'error': '已请求安装，更新完再操作'}
+            if self.ring or (self.intercom and self.intercom.active):
+                return {'ok': False, 'error': '请先结束响铃或通话'}
             self.powering_off = True
-            self.events.publish('power', {'state': 'off'})
+            self.events.publish('power', {'state': 'reboot' if m.reboot else 'off'})
             if self.hub.connected:
                 await self.end()
             bg.spawn(self._halt())
@@ -3445,7 +3451,7 @@ class Client:
             return {'ok': True}
         except Exception:
             log.exception('cannot prepare shutdown')
-            return {'ok': False, 'error': '没能准备关机，请稍后再试'}
+            return {'ok': False, 'error': '暂时无法执行电源操作，请稍后再试'}
         finally:
             if m.phase == update.Phase.CHECKING_POWER:
                 m.phase = update.Phase.READY
@@ -3467,20 +3473,22 @@ class Client:
 
     async def _halt(self):
         await asyncio.sleep(HALT_AFTER)
-        log.info('halting the system (关机 in the settings)')
+        command = REBOOT if self.maintenance.reboot else HALT
+        log.info('power action: %s', command[-1])
         try:
-            p = await asyncio.create_subprocess_exec(*HALT, stdout=asyncio.subprocess.DEVNULL,
+            p = await asyncio.create_subprocess_exec(*command, stdout=asyncio.subprocess.DEVNULL,
                                                      stderr=asyncio.subprocess.PIPE)
             _, err = await p.communicate()
             failed = p.returncode != 0 and (err.decode(errors='replace').strip() or f'exit {p.returncode}')
         except OSError as e:
             failed = str(e)
         if failed:
-            log.error('cannot halt: %s', failed)
+            log.error('cannot %s: %s', command[-1], failed)
             self.powering_off = False
             self.maintenance.phase = update.Phase.READY
             self.events.publish('power', {'state': 'failed'})
-            self.events.publish('toast', {'kind': 'error', 'text': '没能关机，请稍后再试'})
+            action = '重启' if self.maintenance.reboot else '关机'
+            self.events.publish('toast', {'kind': 'error', 'text': f'没能{action}，请稍后再试'})
 
     # ---- content cards (self.screen.show_card): rich messages in the conversation ----
 

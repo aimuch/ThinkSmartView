@@ -93,3 +93,61 @@ async def test_failed_halt_takes_the_screen_away_again(monkeypatch):
     assert ('power', {'state': 'failed'}) in events
     assert any(k == 'toast' and d['kind'] == 'error' for k, d in events)
     assert not c.powering_off   # it can be tried again
+
+
+@pytest.mark.asyncio
+async def test_reboot_is_separate_from_halt_and_only_runs_once(monkeypatch):
+    c, ran, events = make_client(monkeypatch)
+    result = await asyncio.gather(c.power_off(reboot=True), c.power_off(), c.power_off(reboot=True))
+    assert [r['ok'] for r in result] == [True, False, True]
+    await asyncio.sleep(0.03)
+    assert ran == [('sudo', '-n', 'systemctl', 'reboot')]
+    assert [d for k, d in events if k == 'power'] == [{'state': 'reboot'}]
+
+
+@pytest.mark.asyncio
+async def test_reboot_respects_call_alarm_and_update(monkeypatch):
+    from types import SimpleNamespace
+    c, ran, events = make_client(monkeypatch)
+    c.ring = object()
+    assert not (await c.power_off(reboot=True))['ok']
+    c.ring, c.intercom = None, SimpleNamespace(active=True)
+    assert not (await c.power_off(reboot=True))['ok']
+    c.intercom = None
+    monkeypatch.setattr(app_mod.update, 'read', lambda: {'job': {'state': 'rolling_back'}})
+    assert not (await c.power_off(reboot=True))['ok']
+    assert not any(k == 'power' for k, _ in events)
+    assert all(cmd[0] == 'systemctl' for cmd in ran)
+
+
+@pytest.mark.asyncio
+async def test_failed_reboot_unblocks_power_menu(monkeypatch):
+    c, ran, events = make_client(monkeypatch, rc=1)
+    await c.power_off(reboot=True)
+    await asyncio.sleep(0.03)
+    assert ('power', {'state': 'failed'}) in events
+    assert any(k == 'toast' and '重启' in d['text'] for k, d in events)
+    assert not c.powering_off
+    assert (await c.power_off())['ok']
+    await asyncio.sleep(0.03)
+    assert ran[-1] == ('sudo', '-n', 'systemctl', 'halt')
+
+
+@pytest.mark.asyncio
+async def test_power_http_routes_choose_fixed_action_and_refuse_cross_origin(monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    from thinksmart_client.web import make_app
+    c = test_barge_in.make_client()
+    calls = []
+
+    async def record(*, reboot):
+        calls.append(reboot)
+        return {'ok': True}
+
+    c.power_off = record
+    async with TestClient(TestServer(make_app(c))) as http:
+        for path in ('/api/power-off', '/api/reboot'):
+            assert (await http.post(path, data='')).status == 403
+            assert (await http.post(path, json={}, headers={'Origin': 'https://other.example'})).status == 403
+            assert (await http.post(path, json={}, headers={'Origin': str(http.make_url('/')).rstrip('/')})).status == 200
+    assert calls == [False, True]

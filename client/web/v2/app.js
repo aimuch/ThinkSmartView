@@ -650,7 +650,10 @@ const handlers = {
     bootDone();
   },
   power(p) {
-    $('powerOff').classList.toggle('on', p.state === 'off');
+    const reboot = p.state === 'reboot', cover = $('powerOff');
+    cover.querySelector('b').textContent = reboot ? '正在重启' : '正在关机';
+    cover.querySelector('span').textContent = reboot ? '请保持电源连接，等待首页重新出现' : '屏幕变黑后等 10 秒再拔掉电源';
+    cover.classList.toggle('on', p.state === 'off' || reboot);
   },
   update(u) {
     ui.update = u;
