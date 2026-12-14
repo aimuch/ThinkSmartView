@@ -45,6 +45,7 @@ function saveUi(change) { Object.assign(ui, change); store.set(UI_KEY, ui); appl
 const SIDE_MIN = 190, SIDE_MAX = 380;
 const NAV_ICONS = {
   status: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  replay: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"/>',
   devices: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M10 18h4"/>',
   how: '<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h4a4 4 0 0 0 4-4V8"/>',
   llm: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/>',
@@ -69,6 +70,7 @@ document.querySelectorAll("#nav button[data-page] .ico").forEach((el) => {
 // 搜索只使用页面名和预设关键词，不读取配置、设备名或聊天内容。
 (() => {
   const hints = {
+    replay: "时间机器、回放、拓扑图、流水线、响应耗时、慢请求、故障、异常、设备掉线",
     status: "在线设备、心跳、最近事件、OTA 地址", devices: "设备配置、音色、人设、健康、截图",
     kids: "儿童模式、时间限制、学习记录", album: "照片、待机页、NAS 文件夹", how: "语音流程、耗时、提示词",
     llm: "LLM、API Key、看图、Ollama", calls: "模型别名、呼名", agents: "Claude Code、DSH、Grok Bot、Dify",

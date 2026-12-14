@@ -894,8 +894,8 @@
   .st-up { display: grid; grid-template-columns: 28px 170px minmax(0, 1fr) 56px; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
   .st-up:nth-child(2) { border-top: 0; }
   .st-up-n { display: flex; flex-direction: column; min-width: 0; } .st-up-n small { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .st-bars { display: flex; gap: 3px; height: 22px; } .st-bars i { flex: 1; border-radius: 2px; background: var(--line); }
-  .st-bars i.ok { background: var(--ok); opacity: .8; } .st-bars i.half { background: var(--warn); } .st-bars i.bad { background: var(--err); }
+  .st-bars { display: flex; gap: 3px; height: 22px; } .st-bars a { flex: 1; border-radius: 2px; background: var(--line); }
+  .st-bars a.ok { background: var(--ok); opacity: .8; } .st-bars a.half { background: var(--warn); } .st-bars a.bad { background: var(--err); }
   .st-pct { text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; } .st-pct.bad { color: var(--err); }
   .st-axis { display: flex; justify-content: space-between; margin: 4px 68px 0 222px; font-size: 11px; color: var(--muted); }
   .st-ev { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
@@ -1165,6 +1165,7 @@
     #page-search { margin-top: 12px; }
   }
 </style>
+<link rel="stylesheet" href="/admin/ui/replay.css">
 </head>
 <body>
 
@@ -1197,6 +1198,7 @@
     </button>
     <nav class="nav" id="nav">
       <button data-page="status"><span class="ico">◎</span>状态</button>
+      <button data-page="replay"><span class="ico">◷</span>运行回看</button>
       <button data-page="devices"><span class="ico">▣</span>设备</button>
       <button data-page="kids"><span class="ico">☺</span>孩子和学习</button>
       <button data-page="album"><span class="ico">▣</span>家庭相册</button>
@@ -1244,6 +1246,7 @@
 
 <!-- 同一页面的经典脚本按顺序加载。最后注册路由并启动。 -->
 <script defer src="/admin/ui/navigation.js"></script>
+<script defer src="/admin/ui/replay.js"></script>
 <script defer src="/admin/ui/status.js"></script>
 <script defer src="/admin/ui/models.js"></script>
 <script defer src="/admin/ui/speech.js"></script>

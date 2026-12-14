@@ -153,6 +153,7 @@ class AdminHandler:
                 web.get("/admin/api/brand", self.handle_brand),
                 web.post("/admin/api/brand", self.handle_brand_save),
                 web.get("/admin/api/status", self.handle_status),
+                web.get("/admin/api/replay", self.handle_replay),
                 web.get("/admin/api/update", self.handle_update),
                 web.post("/admin/api/update/check", self.handle_update_check),
                 web.post("/admin/api/update/start", self.handle_update_start),
@@ -443,6 +444,8 @@ class AdminHandler:
         """与登录页一起加载。版本更新后使用与页面匹配的脚本。"""
         name = request.match_info["name"]
         path = STATIC_DIR / "ui" / name
+        if name == "replay.css" and path.is_file():
+            return web.FileResponse(path, headers={**SECURITY_HEADERS, "Content-Type": "text/css"})
         if not re.fullmatch(r"[a-z-]+\.js", name) or not path.is_file():
             raise web.HTTPNotFound()
         return web.FileResponse(path, headers={**SECURITY_HEADERS, "Content-Type": "application/javascript"})
@@ -736,6 +739,12 @@ class AdminHandler:
         return self._json({"ok": True, "learning": learner.status()})
 
     # ---------- 状态 ----------
+
+    async def handle_replay(self, request: web.Request):
+        self._require_login(request)
+        from core.admin import replay
+
+        return self._json(await self._blocking(replay.collect, self._connected_ids()))
 
     async def handle_status(self, request: web.Request):
         self._require_login(request)

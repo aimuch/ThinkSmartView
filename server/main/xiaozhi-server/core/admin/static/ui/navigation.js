@@ -77,7 +77,7 @@ function applyBrand(b) {
   const value = brandInfo.icon.value || "";
   $("favicon").href = "/admin/favicon?v=" + encodeURIComponent(brandInfo.icon.kind + value.length + value.slice(-12));
 }
-const PAGE_TITLES = { status: "状态", how: "工作原理", llm: "大模型", calls: "称呼", grokbot: "Grok Bot", agents: "智能体", devices: "设备", memory: "记忆", cost: "费用",
+const PAGE_TITLES = { status: "状态", replay: "运行回看", how: "工作原理", llm: "大模型", calls: "称呼", grokbot: "Grok Bot", agents: "智能体", devices: "设备", memory: "记忆", cost: "费用",
   asr: "语音识别", tts: "语音合成", intent: "意图识别", update: "更新网关", kids: "孩子和学习", album: "家庭相册",
   commands: "口令", services: "外部服务", media: "媒体", backup: "备份" };
 
@@ -294,7 +294,7 @@ function secIcon(el, icon, ai) {
   if (h.matches(".sv-head > b")) h.insertAdjacentHTML("beforebegin", ib); else h.insertAdjacentHTML("afterbegin", ib);
 }
 // 侧栏按用途分组（组内的顺序还是在「界面」里拖）
-const NAV_GROUPS = [["概览", ["status", "devices", "how"]], ["家人", ["kids", "album"]], ["模型", ["llm", "calls", "agents", "memory", "cost"]],
+const NAV_GROUPS = [["概览", ["status", "replay", "devices", "how"]], ["家人", ["kids", "album"]], ["模型", ["llm", "calls", "agents", "memory", "cost"]],
   ["语音", ["asr", "tts", "commands"]], ["服务", ["services", "media", "intent"]], ["系统", ["update", "backup"]]];
 const navGroup = (p) => { const i = NAV_GROUPS.findIndex((g) => g[1].includes(p)); return i < 0 ? NAV_GROUPS.length : i; };
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
@@ -375,6 +375,7 @@ function initFolds(root, solo) {
 async function openPage(name, force) {
   if (!force && name === page.name) return;
   if (!force && !confirmLeave()) { history.replaceState(null, "", "#" + page.name); return; }
+  const ticket = page.ticket = (page.ticket || 0) + 1;
   clearInterval(page.timer); page.timer = null; page.dirty = null; page.name = name; page.tab = null;
   closeDevicePop();
   applyBrand();   // 浏览器标签上的标题跟着页面变
@@ -386,8 +387,8 @@ async function openPage(name, force) {
   const root = $("page");
   if (!force) root.innerHTML = '<p class="muted">加载中…</p>';
   try { await PAGES[name](root); }
-  catch (e) { root.innerHTML = `<div class="banner err">加载失败：${esc(e.message)}</div>`; }
-  if (!force) window.scrollTo(0, 0);
+  catch (e) { if (ticket !== page.ticket) return; root.innerHTML = `<div class="banner err">加载失败：${esc(e.message)}</div>`; }
+  if (!force && ticket === page.ticket) window.scrollTo(0, 0);
 }
 document.querySelectorAll("#nav button").forEach((b) => (b.onclick = () => openPage(b.dataset.page)));
 window.addEventListener("hashchange", () => { const p = currentPage(); if (p === page.name && page.tab) page.tab(hashTab()); else openPage(p); });

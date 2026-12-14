@@ -463,3 +463,12 @@ async def test_login_page_scripts(client):
         assert (await response.text()).startswith('"use strict";')
     for name in ('unknown.js', 'index.html', 'admin_handler.py'):
         assert (await client.get('/admin/ui/' + name)).status == 404
+
+
+async def test_replay_login_and_fixed_window(client):
+    assert (await client.get('/admin/api/replay')).status == 401
+    await client.post('/admin/api/setup', json={'password': 'pass-1234'})
+    result = await (await client.get('/admin/api/replay')).json()
+    assert result['ok'] and len(result['hours']) == 168
+    assert len(result['turns']) <= 2000 and len(result['events']) <= 300
+    assert (await client.get('/admin/ui/replay.css')).content_type == 'text/css'

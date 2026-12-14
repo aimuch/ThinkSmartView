@@ -49,7 +49,9 @@ function sparkSvg(vals, color) {
 const verLess = (a, b) => { const p = (v) => String(v || "").split(".").map((x) => parseInt(x, 10) || 0); const x = p(a), y = p(b);
   for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
 async function renderStatus(root) {
+  const ticket = page.ticket;
   const [s, dev] = await Promise.all([api("status"), api("devices")]);
+  if (page.name !== "status" || ticket !== page.ticket) return;
   setOnline(dev);
   const H = s.health || { rows: {}, latency: { hours: [] }, online: [], events: [] };
   const cost = s.cost || {}, cur = Object.keys(cost.today || {})[0] || "CNY", sym = (cost.currencies || {})[cur] || "¥";
@@ -69,7 +71,7 @@ async function renderStatus(root) {
     const cells = (H.rows || {})[k] || [], [label, icon, st] = rowLabel[k];
     const ok = cells.reduce((a, c) => a + c[0], 0), bad = cells.reduce((a, c) => a + c[1], 0);
     return `<div class="st-up"><span class="row-ib ${k === "llm" ? "ai" : ""}">${svgIco(icon)}</span><span class="st-up-n"><b>${label}</b><small>${esc((st || {}).value || "")}</small></span>
-      <span class="st-bars">${cells.map((c, i) => `<i class="${c[1] ? (c[1] > c[0] ? "bad" : "half") : c[0] ? "ok" : ""}" title="${hourText(i)}：${c[0] + c[1] ? `成功 ${c[0]} 次${c[1] ? `、失败 ${c[1]} 次` : ""}` : "没用到"}"></i>`).join("")}</span>
+      <span class="st-bars">${cells.map((c, i) => `<a href="#replay/${(H.since || s.hours_since || 0) + i * 3600}" aria-label="${label} ${hourText(i)} 运行回看" class="${c[1] ? (c[1] > c[0] ? "bad" : "half") : c[0] ? "ok" : ""}" title="${hourText(i)}：${c[0] + c[1] ? `成功 ${c[0]} 次${c[1] ? `、失败 ${c[1]} 次` : ""}` : "没用到"}"></a>`).join("")}</span>
       <span class="st-pct ${bad ? "bad" : ""}">${ok + bad ? `${Math.floor((ok / (ok + bad)) * 1000) / 10}%` : "—"}</span></div>`;
   };
   const evIcon = { start: "update", online: "dev", offline: "dev", update: "update", error: "bolt", ok: "shield", album: "image" };
@@ -78,7 +80,7 @@ async function renderStatus(root) {
   const addr = [["OTA", s.addresses.ota], ["后台", s.addresses.admin]];
   root.innerHTML = `
     <div class="page-head"><div><h1>状态</h1><p class="sub"><span data-brand-name>小麦网关</span> · ${esc(s.addresses.ip)} · 已运行 ${uptimeText(s.uptime || 0)}</p></div>
-      <div class="r" style="display:flex;gap:8px"><button class="btn" id="copy-ota">复制 OTA 地址</button><button class="btn" id="refresh">刷新</button></div></div>
+      <div class="r" style="display:flex;gap:8px"><a class="btn" href="#replay">运行回看</a><button class="btn" id="copy-ota">复制 OTA 地址</button><button class="btn" id="refresh">刷新</button></div></div>
     <div class="st-banner ${att.some((a) => a.level === "bad") ? "bad" : att.length ? "warn" : "ok"}">
       <span class="sec-ib">${svgIco(att.length ? "bolt" : "shield")}</span>
       <div class="st-banner-t"><b>${att.length ? `${att.length} 件事要处理` : "一切正常"}</b>
@@ -121,8 +123,8 @@ async function renderStatus(root) {
     const testing = (lastDevices?.devices || []).some((d) => d.emotion_test && d.emotion_test.running);
     if (document.hidden || (!testing && Date.now() - last < 5000)) return;
     last = Date.now();
-    try { const d = await api("devices", undefined, true); setOnline(d); renderDevices(d); }
-    catch (e) { onDevicesError(e); if (isOffline(e)) devicesOffline(); }
+    try { const d = await api("devices", undefined, true); if (page.ticket !== ticket) return; setOnline(d); renderDevices(d); }
+    catch (e) { if (page.ticket !== ticket) return; onDevicesError(e); if (isOffline(e)) devicesOffline(); }
   }, 1500);
 }
 

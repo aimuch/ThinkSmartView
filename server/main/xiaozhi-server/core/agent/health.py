@@ -9,6 +9,7 @@ import os
 import statistics
 import threading
 import time
+import hashlib
 
 from config.config_loader import get_project_dir
 from core.utils.atomic_file import write_json
@@ -121,6 +122,26 @@ def latency(ms: float, device: str = "", t: float = None):
         pass
 
 
+def device_key(device):
+    # Preserve the suffix used by the original timing view, distinguish equal suffixes in replay.
+    return hashlib.sha256(device.encode()).hexdigest()[:16] if device else ""
+
+
+def history_snapshot(since):
+    """Copy only the bounded health counters under the writer lock. No DB or rendering here."""
+    with _lock:
+        d = _load()
+        return {
+            "turns": [list(r) for r in d["turns"][-MAX_TURNS:] if isinstance(r, list) and len(r) >= 7
+                      and isinstance(r[0], int) and r[0] >= since],
+            "events": [dict(e) for e in d["events"][-MAX_EVENTS:] if isinstance(e, dict)
+                       and isinstance(e.get("t"), (float, int)) and e["t"] >= since],
+            "hours": {h: {k: list(v) for k, v in values.items()} for h, values in d["hours"].items()
+                      if h.isdigit() and int(h) >= since},
+            "online": {h: list(ids) for h, ids in d["online"].items() if h.isdigit() and int(h) >= since},
+        }
+
+
 def stages(marks: dict, now: float, device: str = "", t: float = None):
     """一次对话每段多少毫秒（设计画布第 78 块）。marks：said 说完、text 识别出字、llm 开始问大模型、first 说出第一句
     （都是 monotonic 秒），now 第一段语音发出去。没问大模型（本地命令）的大模型那段记 None，理解算到合成开始前。
@@ -136,7 +157,7 @@ def stages(marks: dict, now: float, device: str = "", t: float = None):
         else:
             row = [ms(said, text), ms(text, now), None, 0]
         with _lock:
-            _load()["turns"].append([int(time.time() if t is None else t), device[-5:], *row, bool(marks.get("tool"))])
+            _load()["turns"].append([int(time.time() if t is None else t), device[-5:], *row, bool(marks.get("tool")), device_key(device)])
             _touch()
     except Exception:  # noqa: BLE001
         pass

@@ -84,6 +84,11 @@ class UsageDB:
                  'completion': c or 0, 'cost': round(m or 0, 6), 'unpriced': not mp, 'estimated': bool(me)}
                 for k, cur, n, p, h, c, m, mp, me in self._q(sql, (*args, limit))]
 
+    def hourly_outcomes(self, start_ts, end_ts):
+        """At most one row per hour, without loading individual requests or error text."""
+        return self._q("""SELECT CAST(ts / 3600 AS INTEGER) * 3600, COUNT(*), SUM(CASE WHEN ok=0 THEN 1 ELSE 0 END)
+                          FROM usage WHERE ts >= ? AND ts < ? GROUP BY 1""", (start_ts, end_ts))
+
     def rows(self, start_ts, end_ts):
         """[xiaozhi-hub] 费用页的分析：这段时间里的每一条（家用量小，汇总在 Python 里做）。"""
         cols = ('ts', 'device', 'entry', 'model', 'purpose', 'prompt_tokens', 'cache_hit_tokens', 'completion_tokens',

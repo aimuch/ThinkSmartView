@@ -87,3 +87,34 @@ def test_stage_timings():
     assert v["stages"]["asr"]["median"] == 500 and v["stages"]["llm"]["median"] == 1500 and v["stages"]["llm"]["p90"] == 2000
     assert v["recent"][0]["llm"] is None and v["recent"][0]["prep"] == 600 and v["recent"][-1]["device"] == "dd:ee"
     assert v["total"]["median"] == 2000
+
+
+def test_replay_preserves_scope_and_ambiguous_old_ids():
+    from core.admin.replay import project
+
+    now = health._hour() + 60
+    a, b = 'first-12345', 'second-12345'
+    health.online(a, now)
+    health.online(b, now)
+    health.event('error', 'secret upstream failure text', a, t=now)
+    health.stages({'said': 1, 'text': 1.5}, 2, a, now)
+    history = health.history_snapshot(now - 3600)
+    history['turns'].append([now, '12345', 500, 500, None, 0, False])
+    history['turns'].append([now + 2, '12345', 500, 500, None, 0, False])
+    result = project(now - 3600, now, history, [], {a: '书房'}, [(now - 60, 5, 2)])
+    assert len(result['turns']) == 2
+    assert result['turns'][0][1] == health.device_key(a)
+    assert not result['turns'][1][1]
+    assert result['devices'][health.device_key(a)]['name'] == '书房'
+    assert result['hours'][-1]['llm'] == [3, 2] and len(result['hours'][-1]['seen']) == 2
+    assert 'secret' not in json.dumps(result) and a not in json.dumps(result)
+    assert project(now - 3600, now, history, [], {}, None)['hours'][-1]['llm'] is None
+
+
+def test_hourly_outcomes_are_bounded(tmp_path):
+    from core.billing.store import UsageDB
+    db = UsageDB(tmp_path / 'usage.db')
+    db._c.executemany("INSERT INTO usage(ts,day,month,ok) VALUES (?, 'day', 'month', ?)",
+                      [(3599, 0), (3600, 1), (4000, 0), (7200, 1)])
+    assert db.hourly_outcomes(3600, 7200) == [(3600, 2, 1)]
+    db._c.close()
