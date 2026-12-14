@@ -11,6 +11,8 @@ import asyncio
 import json
 import logging
 import os
+import time
+from enum import Enum
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -43,6 +45,48 @@ def request(action, version='', system=''):
         return False
 
 
+BUSY = {'preparing', 'downloading', 'installing', 'testing', 'rolling_back', 'checking'}
+
+
+class Phase(Enum):
+    READY = 'ready'
+    QUEUED = 'queued'
+    CHECKING_POWER = 'checking_power'
+    HALTING = 'halting'
+
+
+class Maintenance:
+    """Synchronous admission on the app loop, including the gap before the updater starts."""
+    def __init__(self):
+        self.phase = Phase.READY
+        self.power_task = None
+        self.queued_until = 0
+        self.previous_job = None
+
+    def pending(self, status):
+        if (REQUESTS / 'install').exists():
+            return True
+        if self.phase == Phase.QUEUED:
+            if self.previous_job == status.get('job') and time.monotonic() < self.queued_until:
+                return True
+            self.phase = Phase.READY
+        return False
+
+    def submit(self, action, version='', system=''):
+        if self.phase in (Phase.CHECKING_POWER, Phase.HALTING):
+            return {'ok': False, 'error': '正在关机，暂时不能更新'}
+        status = read()
+        if self.pending(status) or (status.get('job') or {}).get('state') in BUSY:
+            return {'ok': False, 'error': '更新任务已在进行中'}
+        if not request(action, version, system):
+            return {'ok': False, 'error': '无法提交请求，请检查更新服务'}
+        if action == 'install':
+            self.phase = Phase.QUEUED
+            self.previous_job = status.get('job')
+            self.queued_until = time.monotonic() + 30
+        return {'ok': True}
+
+
 NIGHT = (3 * 60 + 30, 4 * 60 + 30)   # 凌晨自动更新的时间段（分钟）
 
 
@@ -52,7 +96,7 @@ def nightly_request(status, minute_of_day, idle):
     if not idle or not (NIGHT[0] <= minute_of_day < NIGHT[1]) or not status.get('enabled', True):
         return None
     job = status.get('job') or {}
-    if job.get('state') in ('downloading', 'installing', 'testing', 'checking'):
+    if job.get('state') in BUSY:
         return None
     avail = status.get('available') or {}
     sys_avail = (status.get('system') or {}).get('available') or {}

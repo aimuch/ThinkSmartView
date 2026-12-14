@@ -476,27 +476,43 @@ def install(conf, version):
     return finish(conf, st, pending, TEST_SECONDS)
 
 
+def complete_pending(path):
+    # A durable result must precede deleting the only evidence of a switch.
+    os.sync()
+    path.unlink(missing_ok=True)
+    os.sync()
+
+
 def finish(conf, st, pending, seconds):
     """Self-test the switched-to version; keep it or switch back."""
     version, old = pending['to'], pending['from']
     ok, why = self_test(version, pending['need_hub'], seconds)
     if ok:
-        PENDING.unlink(missing_ok=True)
         st['current'] = version
         st['available'] = None
         st.pop('failed', None)
         set_job(st, 'done', version, f'已更新到 {version}')
+        complete_pending(PENDING)
         cleanup()
         return 0
     log('self-test failed:', why)
     if not old:
         set_job(st, 'failed', version, why + '，也没有可以退回的版本')
         return 1
+    # Persist the decision before moving either link. After another power cut, never
+    # re-test a version we already decided to roll back.
+    pending.update(phase='rolling_back', reason=why)
+    write_durable(PENDING, json.dumps(pending))
+    return resume_rollback(st, pending, seconds)
+
+
+def resume_rollback(st, pending, seconds):
+    version, old = pending['to'], pending['from']
+    why = pending.get('reason', '上次更新中断')
     set_job(st, 'rolling_back', version, why + f'，正在退回 {old}')
     set_link('current', old)
     set_link('previous', pending.get('previous'))
     restart_client(old)
-    PENDING.unlink(missing_ok=True)
     st['current'] = old
     st['failed'] = version
     ok_old, _ = self_test(old, False, seconds)
@@ -506,6 +522,7 @@ def finish(conf, st, pending, seconds):
     if not ok_old:
         msg += '，但退回后客户端也没正常启动，请重启设备'
     set_job(st, 'rolled_back', version, msg)
+    complete_pending(PENDING)
     return 1
 
 
@@ -860,12 +877,15 @@ def write_record(version, tree, entries):
 
 
 def system_restore():
-    """Put every backed-up file back as it was; returns the actions to re-run."""
+    """Restore all intact backups and report whether restoration was complete."""
     try:
         index = json.loads((SYS_BACKUP / 'index.json').read_text())
     except (OSError, ValueError):
         log('rollback: no backup')
-        return []
+        return False
+    if not isinstance(index, list) or not index:
+        return False
+    intact = True
     actions = {'reload'}
     for i, item in enumerate(index):
         path = target(item['dest'])
@@ -874,6 +894,7 @@ def system_restore():
                 saved = SYS_BACKUP / 'files' / str(i)
                 if file_sha(saved) != item['sha256']:
                     # a damaged copy would replace the file with garbage or nothing: leave it be
+                    intact = False
                     log('rollback: backup of', item['dest'], 'is damaged, not restored')
                     continue
                 make_parents(path, 'root')
@@ -888,16 +909,15 @@ def system_restore():
                 disable_unit(*unit)
             path.unlink()
     os.sync()       # restored files on disk before the pending record is dropped
-    return sorted(actions)
+    return intact
 
 
 def system_rollback(st, pending, why, seconds):
     version, old = pending['to'], pending['from']
     set_job(st, 'rolling_back', version, why + f'，正在退回 {old}', component='system')
-    system_restore()
+    intact = system_restore()
     actions = sorted(set(pending.get('actions') or []) | {'reload'})
     take_effect(actions)
-    SYS_PENDING.unlink(missing_ok=True)
     sysst = st.setdefault('system', {})
     sysst['current'] = system_version()
     sysst['failed'] = version
@@ -908,7 +928,13 @@ def system_rollback(st, pending, why, seconds):
     msg = f'系统层 {version} {why}，已退回 {old}'
     if not ok:
         msg += '，但退回后还有服务没正常启动，请重启设备'
+    if not intact:
+        pending['phase'] = 'incomplete'
+        write_durable(SYS_PENDING, json.dumps(pending))
+        set_job(st, 'failed', version, '系统层备份缺失或损坏，未能完整恢复，已保留恢复记录', component='system')
+        return 1
     set_job(st, 'rolled_back', version, msg, component='system')
+    complete_pending(SYS_PENDING)
     return 1
 
 
@@ -974,8 +1000,6 @@ def install_system(conf, version):
         log('system self-test failed:', why)
         return system_rollback(st, pending, f'没装成功（{why}）', TEST_SECONDS)
     write_record(version, tree, entries)
-    SYS_PENDING.unlink(missing_ok=True)
-    os.sync()
     shutil.rmtree(tree, ignore_errors=True)
     shutil.rmtree(DOWNLOAD, ignore_errors=True)
     sysst = st.setdefault('system', {})
@@ -985,6 +1009,7 @@ def install_system(conf, version):
     if 'boot' in actions:
         msg += '，部分改动重启设备后生效'
     set_job(st, 'done', version, msg, component='system')
+    complete_pending(SYS_PENDING)
     return 0
 
 
@@ -1111,6 +1136,29 @@ def run(conf):
     return 0
 
 
+def read_pending(path):
+    try:
+        record = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except (ValueError, OSError) as e:
+        raise Fail('恢复记录无法读取') from e
+    def valid(v):
+        return isinstance(v, str) and VERSION_RE.fullmatch(v)
+    if (not isinstance(record, dict) or not valid(record.get('to')) or 'from' not in record
+            or record.get('from') is not None and not valid(record['from'])
+            or record['to'] == record['from']
+            or record.get('previous') is not None and not valid(record['previous'])
+            or record.get('phase') not in (None, 'rolling_back', 'incomplete')
+            or not isinstance(record.get('reason', ''), str)
+            or record.get('phase') == 'rolling_back' and not record['from']
+            or not isinstance(record.get('need_hub'), bool)
+            or not isinstance(record.get('actions', []), list)
+            or not all(isinstance(a, str) for a in record.get('actions', []))):
+        raise Fail('恢复记录不完整')
+    return record
+
+
 def recover(conf, seconds, why):
     """Finish or undo an update whose process is gone. Runs holding the lock, so no update is
     running: a job still in an active state was cut off (power cut, reboot, systemd's timeout, a
@@ -1118,40 +1166,57 @@ def recover(conf, seconds, why):
     for d in list(CLIENT.glob('*.new')) + list(ENVS.glob('*.new')):
         shutil.rmtree(d, ignore_errors=True)
     st = load_status()
+    component = 'system'
     try:
-        spending = json.loads(SYS_PENDING.read_text())
-    except (OSError, ValueError):
-        spending = None
+        spending = read_pending(SYS_PENDING)
+        component = 'client'
+        pending = read_pending(PENDING)
+        if spending and pending:
+            raise Fail('发现两份未完成的更新记录')
+    except Fail as e:
+        set_job(st, 'failed', None, f'{e}，保留现场，暂停安装', component=component)
+        return 1
     shutil.rmtree(SYSTEM / 'new', ignore_errors=True)
     if spending and system_record().get('version') == spending['to']:
         # it passed its self-test and was recorded; only dropping the pending record didn't reach
         # the disk. Rolling back now would run the old files under the new version's record.
         log('recover: system layer', spending['to'], 'was already installed, keeping it')
-        SYS_PENDING.unlink(missing_ok=True)
-        os.sync()
         sysst = st.setdefault('system', {})
-        sysst.update(current=spending['to'], available=None)
+        sysst.update(current=spending['to'], available=None, reboot='boot' in spending.get('actions', []))
         sysst.pop('failed', None)
         if (st.get('job') or {}).get('state') in ACTIVE_JOBS:
             set_job(st, 'done', spending['to'], f'系统层已更新到 {spending["to"]}', component='system')
         else:
             save_status(st)
+        complete_pending(SYS_PENDING)
         spending = None
+    if spending and spending.get('phase') == 'incomplete':
+        set_job(st, 'failed', spending['to'], '系统层备份缺失或损坏，未能完整恢复，已暂停安装', component='system')
+        return 1
     if spending:
         # half-applied files or an untested switch: the backup is what last worked
         log('recover: a system layer install was interrupted, putting the backup back')
         system_rollback(st, spending, f'上次系统层更新被中断（{why}）', seconds)
-        return 0
-    try:
-        pending = json.loads(PENDING.read_text())
-    except (OSError, ValueError):
-        pending = None
+        return int(SYS_PENDING.exists())
     if pending:
-        if current_version() == pending['to']:
+        current = current_version()
+        if current not in (pending['from'], pending['to']):
+            set_job(st, 'failed', pending['to'], '当前版本与恢复记录不一致，已暂停安装')
+            return 1
+        job = st.get('job') or {}
+        if (pending.get('phase') == 'rolling_back' or
+                (job.get('state') == 'rolling_back' and job.get('version') == pending['to'] and pending['from'])):
+            return resume_rollback(st, pending, seconds)
+        if current == pending['to']:
             log('recover: an update was interrupted during its self-test, testing again')
             set_job(st, 'testing', pending['to'], '上次更新被中断，正在重新自检')
             return finish(conf, st, pending, seconds)
-        PENDING.unlink(missing_ok=True)
+        # Interrupted between replacing previous and replacing current.
+        set_link('previous', pending.get('previous'))
+        st['current'] = current
+        set_job(st, 'failed', pending['to'], f'上次更新被中断（{why}），保留原版本')
+        complete_pending(PENDING)
+        return 0
     job = st.get('job') or {}
     if job.get('state') in ACTIVE_JOBS:
         set_job(st, 'failed', job.get('version'), f'上次更新被中断（{why}），没有改动',
@@ -1217,6 +1282,12 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         if cmd in ('check', 'run', 'install'):
             recover(conf, TEST_SECONDS, '下载太慢超时或出错')
+            if SYS_PENDING.exists() or PENDING.exists():
+                # Consume rejected requests so the path unit does not restart in a tight loop.
+                if cmd == 'run':
+                    for name in ('install', 'check'):
+                        (REQUESTS / name).unlink(missing_ok=True)
+                return 1  # never overwrite an unresolved backup or recovery record
         if cmd == 'check':
             return check(conf)
         if cmd == 'run':

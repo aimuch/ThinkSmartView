@@ -435,7 +435,9 @@ def test_a_damaged_backup_copy_is_not_restored(sysu, release):
     assert sysu.target('/usr/local/bin/thinksmart-kiosk.py').read_bytes() == b'kiosk v2\n'   # not emptied
     assert mainconf.read_bytes() == b'[General]\n'                                          # the rest is back
     assert not sysu.target('/usr/local/share/thinksmart-kiosk/welcome.html').exists()
-    assert sysu.load_status()['job']['state'] == 'rolled_back'
+    assert sysu.load_status()['job']['state'] == 'failed'
+    assert sysu.SYS_PENDING.exists()
+    assert '未能完整恢复' in sysu.load_status()['job']['message']
 
 
 def test_client_switch_waits_for_its_files_on_disk(tu, source, monkeypatch):   # noqa: F811  (pytest fixtures)

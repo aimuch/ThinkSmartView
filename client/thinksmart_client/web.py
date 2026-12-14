@@ -519,14 +519,12 @@ def make_app(client: Client):
         return web.json_response({'ip': local_ip(), 'admin': getattr(client, 'hub_admin', None)})
 
     async def update_check(_request):
-        return web.json_response({'ok': update.request('check')})
+        return web.json_response(client.update_request('check'))
 
     async def update_install(request):
-        if client.state != 'idle':
-            return web.json_response({'ok': False, 'error': '对话结束后再更新'}, status=409)
         body = await request.json()
-        return web.json_response({'ok': update.request('install', str(body.get('version') or ''),
-                                                       str(body.get('system') or ''))})
+        result = client.update_request('install', str(body.get('version') or ''), str(body.get('system') or ''))
+        return web.json_response(result, status=200 if result['ok'] else 409)
 
     watchers = []   # keeps the task referenced
 

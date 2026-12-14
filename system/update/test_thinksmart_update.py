@@ -276,3 +276,61 @@ def test_a_running_timer_counts_as_running(tu, monkeypatch):
     monkeypatch.setattr(tu, 'run_cmd', lambda *a, **k: (0, 'ActiveState=active\n'))
     assert tu.unit_state('system', 'x.timer') == (True, '0')
     assert tu.system_checks(['system:x.timer'], need_hub=False) == {'system:x.timer': '0'}
+
+
+@pytest.mark.parametrize('cut_at', ['before_link', 'after_link', 'selftest'])
+def test_second_power_loss_during_rollback(tu, cut_at, monkeypatch):
+    install_dirs(tu, '1.0.0', '1.1.0', '1.2.0')
+    tu.set_link('current', '1.2.0')
+    tu.set_link('previous', '1.1.0')
+    pending = dict(to='1.2.0', previous='1.0.0', need_hub=False, **{'from': '1.1.0'})
+    tu.PENDING.write_text(json.dumps(pending))
+    job_left(tu, 'testing')
+    original = tu.set_link
+    tests = []
+
+    def switch(name, version):
+        if name == 'current' and cut_at == 'before_link':
+            raise KeyboardInterrupt
+        original(name, version)
+        if name == 'current' and cut_at == 'after_link':
+            raise KeyboardInterrupt
+
+    def check(version, *args):
+        tests.append(version)
+        if version == '1.1.0' and cut_at == 'selftest' and len(tests) == 2:
+            raise KeyboardInterrupt
+        return version == '1.1.0', 'bad new client'
+
+    tu.self_test = check
+    tu.set_link = switch
+    with pytest.raises(KeyboardInterrupt):
+        tu.run_main('boot')
+    assert json.loads(tu.PENDING.read_text())['phase'] == 'rolling_back'
+    tu.set_link = original
+    tu.run_main('boot')
+    assert tu.current_version() == '1.1.0' and tu.previous_version() == '1.0.0'
+    assert not tu.PENDING.exists() and tests.count('1.2.0') == 1
+    assert tu.load_status()['job']['state'] == 'rolled_back'
+    before = tests.copy()
+    tu.run_main('boot')
+    assert tests == before
+
+
+@pytest.mark.parametrize('bad', ['{', '[]', '{}', '{"from":"1.1.0","to":"1.1.0","need_hub":false}'])
+def test_unreadable_pending_cannot_be_overwritten_by_new_install(tu, bad):
+    tu.PENDING.write_text(bad)
+    tu.REQUESTS.mkdir()
+    (tu.REQUESTS / 'install').write_text('{"action":"install","version":"1.2.0"}')
+    assert tu.run_main('run') == 1
+    assert tu.PENDING.read_text() == bad and not (tu.REQUESTS / 'install').exists()
+    assert tu.load_status()['job']['state'] == 'failed'
+
+
+def test_cut_before_switch_restores_previous_link(tu):
+    install_dirs(tu, '1.0.0', '1.1.0', '1.2.0')
+    tu.set_link('current', '1.1.0')
+    tu.set_link('previous', '1.1.0')
+    tu.PENDING.write_text(json.dumps({'from': '1.1.0', 'to': '1.2.0', 'previous': '1.0.0', 'need_hub': False}))
+    assert tu.run_main('boot') == 0
+    assert tu.previous_version() == '1.0.0' and not tu.PENDING.exists()

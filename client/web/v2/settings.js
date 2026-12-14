@@ -100,7 +100,7 @@ $('updBtn').addEventListener('click', async () => {
   if (!parts.length) {
     if (DEMO) return toast('正在检查更新…');
     const r = await (await post('/api/update/check'))?.json?.();
-    return toast(r && r.ok ? '正在检查更新…' : '这台设备还没装更新服务', r && r.ok ? '' : 'error');
+    return toast(r && r.ok ? '正在检查更新…' : (r?.error || '这台设备还没装更新服务'), r && r.ok ? '' : 'error');
   }
   const sys = parts.find(p => p.key === 'system'), cli = parts.find(p => p.key === 'client');
   if (Date.now() - updArmed > 5000) {

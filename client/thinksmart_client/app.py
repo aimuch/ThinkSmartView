@@ -47,11 +47,13 @@ import socket
 import time
 import urllib.parse
 import wave
+from functools import cached_property
 from pathlib import Path
 
 import aiohttp
 import numpy as np
 
+from .listening import Listening, Phase as ListenPhase
 from . import bg
 from . import backup, cn_workday, recurrence
 from . import airplay, alarms, appproxy, door, quiet, health, kiosk_shot, intercom, broadcast, bt, camera, hub_node, config, cook, perf, daily, focus, gentle, hub_album, kids, looks, study, usb, mcp, media, offline, photos, rotation, sleep, update, wake_verify, wake_words
@@ -90,7 +92,6 @@ STANDBY_MINUTES = (1, 2, 5, 10)
 # 待机时有人走近（接近传感器）：留在待机，还是去哪一页（2026-12-13）
 STANDBY_NEAR = {'stay': '保持屏保', 'home': '首页', 'smart': '家居', 'plan': '日程', 'tools': '工具', 'work': '工作台'}
 HALT_AFTER = 3           # seconds to read "正在关机 … 等 10 秒再拔" before the screen goes dark
-UPDATE_BUSY = ('preparing', 'downloading', 'installing', 'testing', 'rolling_back')
 # installing for a page request, or finishing an interrupted one at boot (self-test, rollback)
 UPDATE_UNITS = ('thinksmart-update-run.service', 'thinksmart-update-boot.service')
 MAX_LISTEN = 60          # seconds: one wake never keeps the mic open longer (a TV could otherwise)
@@ -2861,6 +2862,18 @@ class Client:
         self.play('wake')
         self.events.publish('woke', {'source': source})
 
+    @cached_property
+    def listening(self):
+        return Listening()
+
+    @property
+    def listen_after_reply(self):
+        return self.listening.pending
+
+    @listen_after_reply.setter
+    def listen_after_reply(self, value):
+        self.listening.replace(ListenPhase.AFTER_REPLY if value else ListenPhase.CLOSED)
+
     def in_turn(self):
         """The hub is recognising, thinking or speaking: the wake word interrupts it."""
         return (self.state in ('thinking', 'speaking') or self.vad_ended) and self.hub.connected
@@ -2879,13 +2892,16 @@ class Client:
             return
         if self.in_turn():
             await self.abort('wake_word_detected')
+        ticket = self.listening.replace()
         if not chimed:
             self.chime(source)
         if not await self.ensure_connected():
-            await self.offline_start()
+            if ticket == self.listening.generation:
+                await self.offline_start()
             return
         extra = await self._greet(greet) if greet is not None else {}
-        await self.start_listening('realtime', **extra)
+        if ticket != self.listening.generation or not await self.start_listening('realtime', **extra):
+            return
         self.heard = False
         self.deadline = time.monotonic() + self.follow_up_seconds()
 
@@ -2895,7 +2911,18 @@ class Client:
             msg.update(follow_up=True, lock=self.cfg.get('follow_lock', True) is not False)
         if greet_id:    # 认人打招呼：念没念（念了的那句网关记进对话）
             msg.update(greet_id=greet_id, greet_said=bool(greet_said))
-        await self.hub.send(msg)
+        gate = self.listening
+        ticket = gate.replace(ListenPhase.OPENING)
+        try:
+            sent = await self.hub.send(msg)
+        except BaseException:
+            self._listen_failed(ticket)
+            raise
+        if sent is False or not self.hub.connected or not self.keys.mic_on or self.powering_off:
+            self._listen_failed(ticket)
+            return False
+        if not gate.advance(ticket, ListenPhase.OPENING, ListenPhase.UPLOADING):
+            return False
         self.uploading = True
         self.listen_mode = mode
         self.vad_ended = False
@@ -2906,8 +2933,16 @@ class Client:
             log.info('listening again %.0f ms after the abort', (self.listen_since - self.aborted_at) * 1000)
             self.aborted_at = None
         self.set_state('listening')
+        return True
+
+    def _listen_failed(self, ticket):
+        if self.listening.advance(ticket, ListenPhase.OPENING, ListenPhase.CLOSED):
+            self.uploading = False
+            self.deadline = None
+            self.set_state('idle')
 
     async def stop_uploading(self, missed=False):
+        self.listening.replace()
         self.uploading = False
         self.deadline = None
         self._publish_window()
@@ -2933,7 +2968,7 @@ class Client:
         self.vad_ended = self.recognising = self.awaiting_text = self.hub_pending = False
         self.aborted_at = self.abort_pending = now
         log.info('abort while %s (%s)', phase, reason or 'button')
-        await self.hub.send(msg)
+        # Finish this turn locally before the network can deliver a newer one.
         if self.bot_msg:
             self.bot_msg['interrupted'] = True
             self.publish_message(self.bot_msg)
@@ -2944,9 +2979,11 @@ class Client:
             self.publish_message(self.question)
         self.question = None
         self.set_state('listening' if self.uploading else 'idle')
+        await self.hub.send(msg)
 
     async def end(self):
         """End the conversation: stop everything and close the channel, which clears the hub's context."""
+        self.listening.replace()
         if self.in_turn():
             await self.abort()
         self.uploading = False
@@ -2990,15 +3027,22 @@ class Client:
             # as a tap (listen with the hub's VAD)
             await self.wake('button')
             return
-        await self.start_listening('manual')
+        if not await self.start_listening('manual'):
+            return
+        if not self.ptt_held:
+            await self.ptt_stop()
+            return
         self.heard = False
         self.deadline = None
 
     async def ptt_stop(self):
         self.ptt_held = False
         if self.uploading:
-            await self.hub.send({'type': 'listen', 'state': 'stop'})
+            ticket = self.listening.replace()
             self.uploading = False
+            await self.hub.send({'type': 'listen', 'state': 'stop'})
+            if ticket != self.listening.generation:
+                return
             self.awaiting_text = True   # the hub's "nothing recognised" ends it at once
             self.set_state('thinking')
             self.deadline = time.monotonic() + 8   # back to idle if nothing comes back
@@ -3050,7 +3094,8 @@ class Client:
                 self.deadline = None
                 self.recognised += 1
                 self.reply_samples = 0    # an abort before this turn's audio has heard nothing of it
-                if late or broadcast.tag_of(text):
+                # A new question supersedes a queued or in-flight re-open.
+                if late or self.listen_after_reply or self.listening.phase is ListenPhase.OPENING or broadcast.tag_of(text):
                     # a broadcast: "那明天呢" right after it needs no wake word
                     self.listen_after_reply = True
                 if self.uploading:
@@ -3102,6 +3147,8 @@ class Client:
                 if levels:
                     log.info('echo while it played: mic %s dBFS, cancelled %s, for the wake word %s', *levels)
             if state == 'start':
+                if self.listen_after_reply or self.listening.phase is ListenPhase.OPENING:
+                    self.listen_after_reply = True
                 # The hub says "start" as soon as it has the question; the model is still
                 # thinking until the first sentence arrives
                 self.mute_audio = False
@@ -3163,7 +3210,8 @@ class Client:
                     self.listen_after_reply = False
                     self.set_state('idle')
                 elif self.listen_after_reply:
-                    bg.spawn(self._listen_after_reply())
+                    if self.listening.phase is ListenPhase.AFTER_REPLY:
+                        bg.spawn(self._listen_after_reply(self.listening.generation))
                 elif self.uploading:
                     self.heard = True
                     self.deadline = time.monotonic() + self.follow_up_seconds()
@@ -3217,7 +3265,8 @@ class Client:
             self.chime('voice')
             if self.awaiting_text or not self.uploading:
                 self.awaiting_text = False
-                await self.start_listening('realtime')
+                if not await self.start_listening('realtime'):
+                    return
             self.recognising = False
             self.heard = False
             self.deadline = time.monotonic() + self.follow_up_seconds()
@@ -3251,26 +3300,27 @@ class Client:
         log.info('after the reply: %s', 'listening for a follow-up' if ok else 'mic closed until the wake word')
         return ok
 
-    async def _listen_after_reply(self):
-        """Reopen the mic for a follow-up once the last of the reply has been played (uploading
-        earlier would send the hub its tail)."""
-        give_up = time.monotonic() + 3
-        while self.audio.player.buffered() > 0.02 and time.monotonic() < give_up:
-            await asyncio.sleep(0.05)
-        if not self.listen_after_reply or not self.hub.connected:
-            return   # woken, aborted or ended meanwhile: that already decided what comes next
-        self.listen_after_reply = False
-        if not self.keys.mic_on:
-            # switched off during the reply: nothing would be heard, don't show "listening"
-            self.set_state('idle')
+    async def _listen_after_reply(self, ticket=None):
+        """One owner can drain this reply and reopen the mic. Late tasks lose ownership."""
+        gate = self.listening
+        ticket = gate.generation if ticket is None else ticket
+        if not gate.advance(ticket, ListenPhase.AFTER_REPLY, ListenPhase.DRAINING):
             return
-        recognised = self.recognised
-        await self.start_listening('realtime', follow_up=True)
-        if self.recognised != recognised:
-            # the hub cut this reply off for a newer question that arrived while we reopened
-            self.uploading, self.listen_after_reply = False, True
-            self.set_state('thinking')
-            return
+        try:
+            give_up = time.monotonic() + 3
+            while self.audio.player.buffered() > 0.02 and time.monotonic() < give_up:
+                await asyncio.sleep(0.05)
+                if ticket != gate.generation:
+                    return
+            if not self.hub.connected or not self.keys.mic_on or self.ring or self.powering_off:
+                gate.replace()
+                self.set_state('idle')
+                return
+            if not await self.start_listening('realtime', follow_up=True):
+                return
+        finally:
+            if gate.advance(ticket, ListenPhase.DRAINING, ListenPhase.CLOSED):
+                self.set_state('idle')
         self.heard = True
         self.deadline = time.monotonic() + self.follow_up_seconds()
         self._publish_window()
@@ -3351,20 +3401,57 @@ class Client:
         self.events.publish('thread', {'entry': self.view_entry(), 'messages': self.threads.get(self.view_entry(), []),
                                        'reset': True})
 
+    @cached_property
+    def maintenance(self):
+        return update.Maintenance()
+
+    def update_request(self, action, version='', system=''):
+        if action == 'install':
+            if self.state != 'idle' or self.uploading or self.listen_after_reply or self.listening.phase == ListenPhase.OPENING:
+                return {'ok': False, 'error': '对话结束后再更新'}
+            if self.ring or (self.intercom and self.intercom.active) or (self.door and self.door.view()):
+                return {'ok': False, 'error': '请在响铃、通话或门口画面结束后更新'}
+        return self.maintenance.submit(action, version, system)
+
     async def power_off(self):
-        """The settings' 关机: end any conversation and halt, so the power can be unplugged without
-        leaving /boot (ext2, mounted read-write) to be repaired on the next boot."""
-        if self.powering_off:
-            return {'ok': True}   # a second tap while the first one is still on its way
-        job = update.read().get('job') or {}
-        if job.get('state') in UPDATE_BUSY and await self._update_running():
-            return {'ok': False, 'error': '正在更新，更新完再关机'}
-        self.powering_off = True
-        self.events.publish('power', {'state': 'off'})   # cover the page before ending a conversation (up to 3 s)
-        if self.hub.connected:
-            await self.end()
-        bg.spawn(self._halt())
-        return {'ok': True}
+        # A second tap shares the result, including a refusal. HTTP cancellation cannot strand the cover.
+        m = self.maintenance
+        if m.power_task and not m.power_task.done():
+            return await asyncio.shield(m.power_task)
+        if m.phase == update.Phase.HALTING:
+            return {'ok': True}
+        if m.pending(update.read()):
+            return {'ok': False, 'error': '已请求安装，更新完再关机'}
+        m.phase = update.Phase.CHECKING_POWER
+        m.power_task = asyncio.create_task(self._begin_halt())
+        return await asyncio.shield(m.power_task)
+
+    async def _begin_halt(self):
+        m = self.maintenance
+        try:
+            # Also check the units after a restart: the request may have been consumed
+            # before the updater published its first status.
+            job = update.read().get('job') or {}
+            if (job.get('state') in update.BUSY or update.REQUESTS.is_dir()) and await self._update_running():
+                return {'ok': False, 'error': '正在更新，更新完再关机'}
+            if m.pending(update.read()):
+                return {'ok': False, 'error': '已请求安装，更新完再关机'}
+            self.powering_off = True
+            self.events.publish('power', {'state': 'off'})
+            if self.hub.connected:
+                await self.end()
+            bg.spawn(self._halt())
+            m.phase = update.Phase.HALTING
+            return {'ok': True}
+        except Exception:
+            log.exception('cannot prepare shutdown')
+            return {'ok': False, 'error': '没能准备关机，请稍后再试'}
+        finally:
+            if m.phase == update.Phase.CHECKING_POWER:
+                m.phase = update.Phase.READY
+                if self.powering_off:
+                    self.powering_off = False
+                    self.events.publish('power', {'state': 'failed'})
 
     async def _update_running(self):
         """The status file can be left saying "downloading" when the updater was killed (its 3 h limit).
@@ -3391,6 +3478,7 @@ class Client:
         if failed:
             log.error('cannot halt: %s', failed)
             self.powering_off = False
+            self.maintenance.phase = update.Phase.READY
             self.events.publish('power', {'state': 'failed'})
             self.events.publish('toast', {'kind': 'error', 'text': '没能关机，请稍后再试'})
 
@@ -4273,15 +4361,22 @@ class Client:
         if not self.cfg.get('auto_update'):
             return
         t = datetime.datetime.fromtimestamp(now)
-        if getattr(self, '_auto_update_day', None) == t.date():
+        minute = t.hour * 60 + t.minute
+        if not update.NIGHT[0] <= minute < update.NIGHT[1]:
             return
-        playing = bool(self.media and (self.media.view() or {}).get('playing'))
-        idle = self.state == 'idle' and self.ring is None and not playing and not self.uploading
-        want = update.nightly_request(update.read(), t.hour * 60 + t.minute, idle)
-        if want:
-            self._auto_update_day = t.date()
+        day = t.date().isoformat()
+        if self.cfg.get('auto_update_day') == day or self.powering_off:
+            return
+        if self.media and (self.media.view() or {}).get('playing'):
+            return
+        if any(now - 60 <= due <= now + 180 for item in self.alarms.items
+               if (due := alarms.due(item)) is not None):
+            return
+        want = update.nightly_request(update.read(), minute, self.state == 'idle')
+        if want and self.update_request('install', *want)['ok']:
+            self.cfg['auto_update_day'] = day
+            config.save(auto_update_day=day)
             log.info('auto update at night: client %s system %s', *want)
-            update.request('install', *want)
 
     async def countdown_tool(self, body):
         """倒数日的语音工具：转给本机工具箱的 /api/home/countdowns/tool（toolbox.py），回 {success, text}。"""
