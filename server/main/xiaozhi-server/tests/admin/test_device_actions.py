@@ -30,6 +30,7 @@ async def test_control_auth_and_delivery(client):
     await client.post('/kiosk/reports', json=dict(device='a', control=dict(instance='new', boot='boot-2')))
     item = next(r for r in (await (await client.get(endpoint)).json())['devices'] if r['device_id'] == 'a')
     assert item['job']['state'] == 'done' and 'instance' not in item and 'id' not in item['job']
+    assert item['restarted'] > 0
 
 
 @pytest.fixture
@@ -57,6 +58,17 @@ def test_confirm_is_single_use_and_scoped(manager):
     assert not m.acknowledge('a', dict(**cmd, state='accepted'))
     with pytest.raises(ValueError):
         m.request('a', 'shutdown', 'login', token=t)
+
+
+def test_health_cutoff_follows_boot_not_client_restart(manager):
+    m, _ = manager
+    m.heartbeat('a', dict(instance='other', boot='boot-1'))
+    assert m.view('a')['restarted'] == 0
+    m.heartbeat('a', dict(instance='new', boot='boot-2'))
+    cutoff = m.view('a')['restarted']
+    m.heartbeat('a', dict(instance='new', boot='boot-2'))
+    assert m.view('a')['restarted'] == cutoff > 0
+    assert not m.view('b')['restarted']
 
 
 def test_expiry_legacy_and_restart(manager):

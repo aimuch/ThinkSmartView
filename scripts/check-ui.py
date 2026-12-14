@@ -394,6 +394,14 @@ def fleet(page, folder):
     page.click('[data-filter=offline]')
     assert page.locator('[data-act=shutdown]').is_disabled()
     page.click('[data-filter=all]')
+    rows[0]['restarted'] = health[0]['at']+1
+    page.click('#fm-refresh')
+    page.click('[data-dev="view-12345"]')
+    page.get_by_text('等待重启后的首次上报').wait_for()
+    assert '48°C' not in page.locator('#fm-detail').inner_text()
+    health[0]['at'] += 2
+    page.click('#fm-refresh')
+    page.get_by_text('48°C').wait_for()
     page.fill('#fm-search','书房')
     assert page.locator('[data-dev]').count()==1
     page.click('[data-act=shutdown]')

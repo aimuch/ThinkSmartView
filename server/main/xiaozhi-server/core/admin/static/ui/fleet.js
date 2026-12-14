@@ -55,9 +55,15 @@ async function renderDeviceSettings(root) {
   let stats = new Map(), snapshots = new Set(), healthy=false, reachable=false, activity;
   const current=()=>page.name==="devices" && ticket===page.ticket && dvData===settings;
   const title=x=>esc(displayName(x));
-  const issues=x=>{
+  // A new OS heartbeat can precede its first health report by a minute.
+  const healthFor=x=>{
     const h=stats.get(x.device_id)||{};
-    return x.state==="offline" || x.trouble || h.temp>=70 || h.mem>=92 || h.cpu>=85 ||
+    if(x.restarted && (!h.at || h.at<x.restarted)) return {waiting:true,pending:h.pending};
+    return h;
+  };
+  const issues=x=>{
+    const h=healthFor(x);
+    return x.state==="offline" || (!h.waiting && x.trouble) || h.temp>=70 || h.mem>=92 || h.cpu>=85 ||
       h.errors?.some(e=>["error","critical"].includes(e.level) && Date.now()/1000-e.t<3600) ||
       ["failed","expired","unknown"].includes(x.job?.state);
   };
@@ -113,7 +119,7 @@ async function renderDeviceSettings(root) {
     if(selected) root.dataset.device=selected;
     const box=$("fm-rows"), focus=document.activeElement?.closest("[data-dev]")?.dataset.dev;
     const html=list.map(x=>{
-      const h=stats.get(x.device_id)||{};
+      const h=healthFor(x);
       return `<button class="fm-row" data-dev="${esc(x.device_id)}" aria-pressed="${selected===x.device_id}">
         <span class="fm-name"><i>${glyph("monitor")}</i><span><b>${title(x)}</b><small>${esc(x.device_id)}</small></span></span>
         ${status(x)}<span class="fm-ping">${x.state==="offline" || h.hub_ms==null?"—":esc(h.hub_ms)+" ms"}</span>
@@ -133,7 +139,7 @@ async function renderDeviceSettings(root) {
     const x=byId.get(selected), detail=$("fm-detail");
     detail.hidden=!x;
     if(!x) return;
-    const h=stats.get(selected)||{};
+    const h=healthFor(x);
     const content=fleetDetail(x,h,settings,reachable,sending,snapshots.has(selected));
     if(content!==detail._last) {
       const same=detail.dataset.device===selected;
@@ -154,7 +160,17 @@ async function renderDeviceSettings(root) {
     if(!current() || revision!==id) return;
     merge(ctl,h); draw();
   }
-  $("fm-refresh").onclick=e=>busy(e.currentTarget,()=>refresh(true));
+  $("fm-refresh").onclick=e=>busy(e.currentTarget,async ()=>{
+    try {
+      const data=await api("device-settings");
+      if(!current()) return;
+      Object.assign(settings,data,{devices:rows});
+      rows.splice(0,rows.length,...data.devices);
+      byId.clear();
+      for(const item of rows) byId.set(item.device_id,item);
+      await refresh(true);
+    } catch(err) { if(current()) toast(err.message,true); }
+  });
   $("fm-search").oninput=e=>{ query=e.target.value.trim().toLowerCase(); draw(); };
   $("fm-modes").onclick=e=>{
     const b=e.target.closest("[data-filter]");
@@ -227,7 +243,8 @@ async function renderDeviceSettings(root) {
   page.timer=setInterval(()=>{
     if(!current() || document.hidden) return;
     tick++;
-    if(tick%3===0 || rows.some(x=>activeJob(x.job))) refresh(tick%30===0 && tab==="fleet");
+    const waiting=tick%6===0 && rows.some(x=>healthFor(x).waiting);
+    if(tick%3===0 || rows.some(x=>activeJob(x.job))) refresh((waiting || tick%30===0) && tab==="fleet");
   },2000);
 }
 

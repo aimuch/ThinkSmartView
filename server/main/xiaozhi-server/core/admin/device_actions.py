@@ -50,7 +50,11 @@ class DeviceActions:
         instance, boot = capability.get('instance'), capability.get('boot')
         if not all(isinstance(v, str) and 0 < len(v) <= 64 for v in (instance, boot)):
             return None
-        self.clients[device] = dict(instance=instance, boot=boot, seen=now)
+        previous = self.clients.get(device)
+        restarted = previous['restarted'] if previous else 0
+        if previous and previous['boot'] != boot:
+            restarted = time.time()
+        self.clients[device] = dict(instance=instance, boot=boot, seen=now, restarted=restarted)
         job = self._current(device, now)
         if not job or job['state'] not in ACTIVE:
             return None
@@ -71,6 +75,7 @@ class DeviceActions:
         client = self.clients.get(device)
         job = self._current(device, now)
         return dict(ready=bool(client and now - client['seen'] < FRESH),
+                    restarted=client['restarted'] if client else 0,
                     job={k: job[k] for k in ('action', 'state', 'message', 'at')} if job else None)
 
     def request(self, device, action, session, *, prepare=False, token=None):

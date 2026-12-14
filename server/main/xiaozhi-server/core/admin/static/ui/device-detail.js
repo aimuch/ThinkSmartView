@@ -31,7 +31,7 @@ function fleetDetail(x,h,d,connected,sending,shooting) {
       ${button("check","检查更新","update",unavailable)}</div>
     ${job?`<div role="status" class="fm-result ${["failed","expired","unknown"].includes(job.state)?"bad":pending?"wait":"ok"}">
       ${esc(actionLabels[job.action])} · ${esc(job.message)} <time>${fleetTime(job.at)}</time></div>`:""}
-    <section><div class="fm-heading">${glyph("status")}设备健康<small>${h.at?(stale?"上次上报 ":"更新于 ")+fleetTime(h.at):"暂无上报"}</small></div>
+    <section><div class="fm-heading">${glyph("status")}设备健康<small>${h.waiting?"等待重启后的首次上报":h.at?(stale?"上次上报 ":"更新于 ")+fleetTime(h.at):"暂无上报"}</small></div>
       <div class="fm-meters">${metric("chip","CPU",h.cpu,"%",85,60)}${metric("server","内存",h.mem,"%",92,80)}${metric("temp","温度",h.temp,"°C",70,55)}</div>
       <dl>${line("网络",wifi)}${line("运行时间",uptime(h.uptime))}
       ${line("版本",[x.version && "客户端 "+x.version,h.system && "系统 "+h.system].filter(Boolean).join(" · "))}
