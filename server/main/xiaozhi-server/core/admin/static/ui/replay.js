@@ -56,7 +56,7 @@ const renderReplay = (() => {
         <div class="rp-head"><h2>${ico("clock")}时间机器</h2>
           <div class="rp-switch"><button data-span="24">24 小时</button><button data-span="168">7 天</button></div>
           <button class="rp-reset" id="rp-all">全部时段</button></div>
-        <div class="rp-chart"><div id="rp-bars" aria-hidden="true"></div><input id="rp-range" type="range" min="0" aria-label="回看小时"></div>
+        <div class="rp-chart"><div id="rp-bars" aria-hidden="true"></div><span id="rp-hint" hidden></span><input id="rp-range" type="range" min="0" aria-label="回看小时"></div>
         <div id="rp-axis"></div>
         <div class="rp-foot"><button id="rp-prev" aria-label="上一小时">${ico("prev")}</button>
           <output id="rp-hour" for="rp-range"></output><button id="rp-next" aria-label="下一小时">${ico("next")}</button>
@@ -94,16 +94,35 @@ const renderReplay = (() => {
         if (current()) $("rp-refresh").disabled = false;
       }
     }
+    // The transparent range keeps native keyboard and touch handling. Hover only previews.
+    function hint(i) {
+      const h = bins[i], tip = $("rp-hint");
+      if (!h) return;
+      tip.hidden = false;
+      tip.textContent = stamp(h.t) + " · " + h.samples + " 条响应" + (h.issue ? " · 有异常" : "");
+      tip.style.left = "clamp(88px," + ((i + .5) * 100 / bins.length) + "%,calc(100% - 88px))";
+    }
+    range.onpointermove = e => {
+      const box = range.getBoundingClientRect();
+      hint(Math.max(0,Math.min(bins.length-1,Math.floor((e.clientX-box.left) * bins.length / box.width))));
+    };
+    range.onpointerleave = range.onpointercancel = range.onblur = () => { $("rp-hint").hidden = true; };
+    range.onpointerup = e => { if (e.pointerType !== "mouse") $("rp-hint").hidden = true; };
     function prepare() {
+      $("rp-hint").hidden = true;
       bins = data.hours.slice(-span);
-      if (!bins.some(h => h.t === cursor)) cursor = 0;
+      if (cursor && !bins.some(h => h.t === cursor)) {
+        cursor = 0;
+        history.replaceState(null,"","#replay");
+        $("rp-message").textContent = "所选时间已超出记录范围，已显示全部时段。";
+      }
       const counts = new Map(), marked = new Set(data.events.filter(e=>e.kind==="offline" || e.kind==="error").map(e=>hour(e.t)));
       for (const r of turns) if (!focus || r.device === focus) counts.set(hour(r.t), (counts.get(hour(r.t)) || 0) + 1);
       const peak = Math.max(1, ...bins.map(h => counts.get(h.t) || 0));
       for (const h of bins) h.issue = !!errors(h) || marked.has(h.t);
       $("rp-bars").innerHTML = bins.map(h => {
-        const n = counts.get(h.t) || 0;
-        return `<i class="${h.issue ? "issue" : ""}" style="--level:${n ? 12 + n / peak * 86 : 0}%"></i>`;
+        const n = h.samples = counts.get(h.t) || 0;
+        return `<i class="${(h.issue ? "issue " : "") + (!n ? "empty" : "")}" style="--level:${n ? 12 + n / peak * 86 : 0}%"></i>`;
       }).join("");
       range.max = bins.length-1;
       range.parentElement.style.setProperty("--step",100/bins.length + "%");
@@ -121,11 +140,11 @@ const renderReplay = (() => {
     }
     range.oninput = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(()=>{ if(current()) choose(bins[+range.value].t); });
+      frame = requestAnimationFrame(()=>{ if(current() && bins[+range.value].t !== cursor) choose(bins[+range.value].t); });
     };
     range.onclick = () => { if(!cursor || cursor!==bins[+range.value].t) choose(bins[+range.value].t); };
     $("rp-all").onclick = () => choose(0);
-    $("rp-prev").onclick = () => choose(bins[Math.max(0,+range.value-1)].t);
+    $("rp-prev").onclick = () => choose(bins[cursor ? Math.max(0,+range.value-1) : bins.length-1].t);
     $("rp-next").onclick = () => choose(bins[Math.min(bins.length-1,+range.value+1)].t);
     $("rp-issue").onclick = () => {
       const problems = bins.filter(h=>h.issue);
@@ -197,7 +216,7 @@ const renderReplay = (() => {
       return `<section class="card rp-flow"><div class="rp-head"><h2>响应流水线</h2>
           <span>说完到首段语音 · ${rows.length} 条${times.length?" · 中位数 "+fmt(Math.round(med))+" · P90 "+fmt(p90):""}</span>
           <select id="rp-mode" aria-label="筛选响应">${options([["all","全部响应"],["slow","最慢 10%"],["tool","调用工具"],["local","本地口令"]],mode)}</select></div>
-        <div class="rp-legend">${stages.map((s,i)=>`<span><i class="seg${i}"></i>${s}</span>`).join("")}<small>同一比例 · ${fmt(peak)}</small></div>
+        <div class="rp-legend">${stages.map((s,i)=>`<span><i class="seg${i}"></i>${s}</span>`).join("")}<small>${shown.length?"统一刻度 · "+fmt(peak):""}</small></div>
         ${shown.map(r=>`<button class="rp-turn" aria-expanded="${selected===r.id}" data-turn="${r.id}">
           <time>${stamp(r.t,!cursor)}${cursor?":"+pad(r.t%60):""}</time><span>${esc(name(r.device))}</span>
           <span class="rp-track">${parts(r)}</span><b>${fmt(r.total)}</b>${ico("next")}</button>
@@ -210,7 +229,7 @@ const renderReplay = (() => {
       const i = cursor ? bins.findIndex(h=>h.t===cursor) : bins.length-1;
       const slice = cursor ? [bins[i]] : bins;
       const message = cursor ? stamp(cursor)+" – "+stamp(Math.min(data.now, cursor+3600),false) :
-                         span===24?"最近 24 个小时段":"最近 168 个小时段";
+                         span===24?"最近 24 小时":"最近 7 天";
       $("rp-hour").textContent = message;
       range.value=i;
       range.setAttribute("aria-valuetext",message);

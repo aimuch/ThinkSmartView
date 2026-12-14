@@ -102,6 +102,7 @@ def test_replay_preserves_scope_and_ambiguous_old_ids():
     history['turns'].append([now, '12345', 500, 500, None, 0, False])
     history['turns'].append([now + 2, '12345', 500, 500, None, 0, False])
     result = project(now - 3600, now, history, [], {a: '书房'}, [(now - 60, 5, 2)])
+    assert result['hours'][0]['t'] == now - 3660  # partial hour aligned with the billing query
     assert len(result['turns']) == 2
     assert result['turns'][0][1] == health.device_key(a)
     assert not result['turns'][1][1]

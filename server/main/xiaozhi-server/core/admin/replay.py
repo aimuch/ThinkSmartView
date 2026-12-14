@@ -25,6 +25,7 @@ def collect(connected):
 
 def project(start, now, history, seen, names, totals):
     """One time base for service counters, device observations and first-audio measurements."""
+    start = start // 3600 * 3600
     live = {r['device_id']: r for r in seen}
     ids = set(live)
     for devices in history['online'].values():
@@ -49,7 +50,7 @@ def project(start, now, history, seen, names, totals):
                    for i, x in enumerate(ms)):
             continue
         if len(row) > 7:
-            key = row[7] if row[7] in devices else ''
+            key = row[7] if isinstance(row[7], str) and row[7] in devices else ''
         else:
             matches = by_tail[tail]
             key = keys.get(next(iter(matches)), '') if len(matches) == 1 else ''

@@ -25,6 +25,8 @@ def respond(route):
         file = (WEB / path[8:]).resolve()
         if file.is_relative_to(WEB) and file.is_file():
             return route.fulfill(path=file)
+    if path == '/admin/api/replay':
+        return route.fulfill(json=replay_fixture())
     # 所有请求都在这里终止，不连接真实设备或网关。
     return route.fulfill(json={
         '/admin/api/state': {'logged_in': True},
@@ -264,6 +266,73 @@ def screen_reports(page, folder):
     }""")
 
 
+def replay_fixture():
+    now = 1797220800
+    start = now // 3600 * 3600 - 167 * 3600
+    data = {'now': now + 1800, 'devices': {'a': {'name': '书房', 'state': 'idle', 'version': '0.1.742'},
+                                           'b': {'name': '客厅', 'state': 'talking', 'version': '0.1.742'}},
+            'events': [], 'hours': [], 'turns': [], 'billing': True}
+    for i in range(168):
+        t = start + i * 3600
+        n = [4, 2, 0, 0, 1, 0, 4, 7, 12, 8, 3, 6, 9, 12, 3, 4, 5, 9, 14, 7, 5, 8, 12, 7][i % 24]
+        data['hours'].append(dict(t=t, asr=[n, 0], tts=[n, 0], llm=[n, int(i == 161)], ext=[0, 0], seen=['a','b']))
+        for j in range(n):
+            data['turns'].append([t + 63 + j*211,'a' if j%2 else 'b', 320+40*j, 110+j*8,
+                                  1740-j*154 if j%5 else None, 420-j*16, j==3])
+    for i, kind in enumerate(('start','online','update','offline','error','ok','online')):
+        data['events'].append({'kind':kind,'device':'b' if i in (1,2,3,6) else '',
+                               't':start+(157+i)*3600+75*(i+1)})
+    return data
+
+
+def replay(page, folder):
+    fixture = replay_fixture()
+    page.route('**/admin/api/devices', lambda r: r.fulfill(json={
+        'now':fixture['now'], 'seen':[dict(d, device_id=k, last_seen=fixture['now']-4) for k,d in fixture['devices'].items()],
+        'devices':[]}))
+    page.goto(ORIGIN + '/admin#replay')
+    page.wait_for_selector('.rp-turn')
+    assert page.locator('#rp-bars i').count() == 24
+    page.set_viewport_size({'width': 1280, 'height': 1120})
+    capture(page, 'replay', folder)
+    page.hover('#rp-range')
+    page.wait_for_selector('#rp-hint:visible')
+    page.click('#rp-range')
+    page.wait_for_selector('#rp-bars .chosen')
+    assert page.locator('#rp-range').input_value() in ('11', '12')
+    page.click('#rp-all')
+    page.click('[data-span="168"]')
+    assert page.locator('#rp-bars i').count() == 168
+    page.click('#rp-issue')
+    page.wait_for_selector('#rp-bars .chosen')
+    assert page.locator('#rp-range').input_value() == '161'
+    page.focus('#rp-range')
+    page.keyboard.press('ArrowLeft')
+    page.wait_for_function("document.querySelector('#rp-range').value==='160' && document.querySelector('#rp-bars').children[160].classList.contains('chosen')")
+    page.click('#rp-all')
+    page.click('[data-device="a"]')
+    assert page.locator('.rp-node[data-device]').count() == 1
+    page.select_option('#rp-mode','slow')
+    page.locator('.rp-turn').first.click()
+    page.wait_for_selector('.rp-detail')
+    assert '书房' in page.locator('.rp-detail').inner_text()
+    page.click('[data-service="llm"]')
+    assert page.locator('.rp-top footer a').get_attribute('href') == '#llm'
+    page.evaluate("saveUi({theme:'dark'})")
+    page.set_viewport_size({'width': 390, 'height': 1340})
+    page.evaluate("scrollTo(0,0)")
+    capture(page, 'replay-mobile', folder)
+    page.set_viewport_size({'width': 390, 'height': 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.click('#rp-refresh')
+    page.wait_for_selector('#rp-refresh:enabled')
+    assert page.locator('#rp-focus').input_value() == 'a'
+    page.route('**/admin/api/replay', lambda route: route.fulfill(json={'ok':False,'error':'读取失败'},status=503))
+    page.click('#rp-refresh')
+    page.wait_for_function("document.querySelector('#rp-message').textContent.includes('保留')")
+    assert page.locator('.rp-turn').count() > 0
+
+
 def admin(page, folder):
     page.goto(ORIGIN + '/admin')
     page.wait_for_selector('#devices')
@@ -303,7 +372,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     with sync_playwright() as pw:
         browser = getattr(pw, args.engine).launch(executable_path=args.executable)
-        for scenario in (device, screen_reports, admin):
+        for scenario in (device, screen_reports, admin, replay):
             page = browser.new_page(viewport={'width': 1280, 'height': 800}, has_touch=True, timezone_id='Asia/Shanghai')
             page.set_default_timeout(5000)
             errors = []
