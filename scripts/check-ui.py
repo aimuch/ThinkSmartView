@@ -215,6 +215,55 @@ def device(page, folder):
     }""")
 
 
+def screen_reports(page, folder):
+    # 精确推进上报和重试，模拟上一次 HTTP 失败与下一次页面变化交错。
+    page.set_content('<body data-dash="home"><div id="wkTabs"></div><div id="ring"></div></body>')
+    page.evaluate("""() => {
+      window.$ = id => document.getElementById(id);
+      window.DEMO = null;
+      const timers = new Map();
+      let id = 0;
+      window.setTimeout = (fn, delay) => { timers.set(++id, {fn,delay}); return id; };
+      window.clearTimeout = key => timers.delete(key);
+      window.fire = delay => {
+        const matches = [...timers].filter(([,t]) => t.delay === delay);
+        if (matches.length !== 1) throw Error('expected a single ' + delay + ' ms timeout');
+        const [key, t] = matches[0];
+        timers.delete(key);
+        return t.fn();
+      };
+      window.hasRetry = () => [...timers.values()].some(t => t.delay === 1000);
+      window.reports = [];
+      window.fetch = (url, opts) => new Promise(resolve => {
+        if (url !== '/api/page-state') throw Error(url);
+        reports.push({...JSON.parse(opts.body), fail: () => resolve({status:503})});
+      });
+    }""")
+    page.add_script_tag(path=str(WEB / 'v2/screen.js'))
+    assert page.evaluate("""async () => {
+      reportScreen('A');
+      const first = fire(60);
+      document.body.classList.add('ringing');
+      await Promise.resolve();
+      reports[0].fail();
+      await first;
+      if (hasRetry()) return false;
+      const second = fire(60);
+      if (reports[1].view !== 'ring' || reports[1].seq !== 2) return false;
+      reportScreen('B');
+      reports[1].fail();
+      await second;
+      if (hasRetry()) return false;
+      const current = fire(60);
+      reports[2].fail();
+      await current;
+      const retry = fire(1000);
+      reports[3].fail();
+      await retry;
+      return !hasRetry() && reports.map(r => r.stream + r.seq).join() === 'A1,A2,B1,B2';
+    }""")
+
+
 def admin(page, folder):
     page.goto(ORIGIN + '/admin')
     page.wait_for_selector('#devices')
@@ -254,7 +303,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     with sync_playwright() as pw:
         browser = getattr(pw, args.engine).launch(executable_path=args.executable)
-        for scenario in (device, admin):
+        for scenario in (device, screen_reports, admin):
             page = browser.new_page(viewport={'width': 1280, 'height': 800}, has_touch=True, timezone_id='Asia/Shanghai')
             page.set_default_timeout(5000)
             errors = []

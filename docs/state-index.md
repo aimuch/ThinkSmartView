@@ -8,13 +8,13 @@
 
 | ID | 入口 | 典型转换 | 约束和恢复 |
 |---|---|---|---|
-| ui.stream | app.js#connectEvents | 连接→快照→增量→超时重连 | 进程版本变化要重新加载脚本 |
+| ui.stream | app.js#streamState | idle→connecting→open→backoff→connecting | 只有当前连接的事件、心跳和重试有效，进程版本变化要重载 |
 | ui.ptt | app.js#ptt | 按下→持续上传→松开或取消 | 不得漏发释放 |
 | ui.front | screen.js#compute | 主屏→面板→中断→原面板 | 层级优先，同级按 DOM 顺序 |
 | ui.calm | screen.js#applyCalm | 活跃→遮挡或静置→恢复 | 熄屏时停装饰动画 |
 | ui.dashboard | dash.js#watchTalk | 用户页签→对话→空闲返回 | 保留原选择，手动切换优先 |
 | ui.calendar | dash.js#plan | 本月→选日→下月→回今天 | 切月清过期选中，保留可用焦点 |
-| ui.agenda | agenda.js#buildAgenda | 当前→日期推进→月界重算 | 预览不创建闹钟，贪睡保留原规则 |
+| ui.agenda | agenda.js#createAgendaCache | 建立索引→复用→到期或失效→重建 | 仅相对时间变化时保留节点，数据替换、跨日、时差变化和回拨须失效 |
 | ui.layout | home.js#fitHome | 常规→紧凑→常规 | 隐藏时不测布局 |
 | ui.search | find-settings.js#jump | 分类→搜索→匹配或无结果→定位 | 退出清键盘和标记，语音切页清查询 |
 | ui.settings | settings.js#refreshPane | 关闭→分类→换页→关闭 | 同一次开启避免重复加载 |
@@ -79,7 +79,8 @@
 | client.transport | hub.py#Hub | 建连→握手→收发→断开 | 断开结束旧任务 |
 | client.wake | kws.py#Kws | 采样→命中→抑制→复位 | 连续音频避免重复唤醒 |
 | client.verify | wake_verify.py#Verifier | 候选→复核→确认或拒绝 | 限制延迟，区分复核不可用 |
-| client.audio | audio.py#Player | 缓冲→播放→排空或中断 | 清空旧队列后重新预热 |
+| client.audio | audio.py#Player | 缓冲→播放→排空或中断→恢复 | 非静音截断做淡出淡入，静音补齐后尾值为零 |
+| client.aec | aec.py#feed_far | 播放参考入队→消回声或跳过→重取参考 | 输出缓冲可复用，参考必须独立，采集停顿时保留最新 50 块 |
 | client.speaker | app.py#held_volume | 常态→试听或响铃→恢复 | 临时占用不覆盖常态值 |
 | client.sleep | app.py#bright_in_sleep | 进入睡眠时段→手动覆盖→退出 | 保留用户亮度意图 |
 | client.quiet | quiet.py#dnd_active | 普通→免打扰→到期 | 分别处理闹钟与提醒 |
@@ -87,6 +88,7 @@
 | client.display | device.py#Screen | 亮→暗→熄→唤醒 | 与系统层同步亮度 |
 | client.rotation | rotation.py#Rotation | 检测→连续稳定→应用 | 旋转操作互斥 |
 | client.alarm | alarms.py#take_due | 待触发→响铃→完成或错过 | 未校时不提前判定错过 |
+| client.ring | ring_state.py#Ring | starting→playing→stopping→releasing→finished | 首个停止或贪睡封闭本组，新到期项留给下一轮，归还扬声器和音量 |
 | client.snooze | alarms.py#snooze | 响铃→稍后→重响→还原周期 | 保留原定日期 |
 | client.calendar | recurrence.py#keys_on | 日期→日历标签→月界更新 | 日程、响铃和播报共用标签 |
 | client.broadcast | broadcast.py#due | 等待→到点→发出或略过 | 同一时段不能重复播报 |
@@ -102,11 +104,12 @@
 | client.ble | ble_node_helper.py#Node | 就绪→扫描→停止 | 停止后释放扫描资源 |
 | client.node | hub_node.py#HubNode | 离线→注册→在线→重连 | 重连后重报能力 |
 | client.home | mijia/service.py#MijiaService | 等待扫码→登录→失效→重新登录 | 登出清除会话 |
-| client.camera | camera.py#Camera | 获取→取帧→释放 | 停止采集后归还桥接资源 |
+| client.camera | camera.py#Camera | idle→starting→running→cooling→stopping→idle | 预览和拍照共享一次启动，失败回退，旧进程不能写入新帧 |
+| client.bridge | camera.py#bridge_hold | 首次占用→共享→延迟停止→空闲 | 重新申请和关桥互斥，取消申请归还计数 |
 | client.photos | photos.py#Slides | 上传→展示→替换或超时 | 旧超时不能关掉新照片 |
 | client.album | hub_album.py#HubAlbum | 同步→可用→更新或移除 | 不播放已删除项目 |
 | client.photo-ask | app.py#photo_task | 等手机→收到图片→回答或取消 | 超时清理待答请求 |
-| client.call | intercom.py#Intercom | 来电→接听或拒绝→结束 | 挂断释放音视频资源 |
+| client.call | intercom.py#Intercom | idle→ringing→connecting→talking→ended→idle | 先摘掉旧通话再等待清理，迟到的回调不得改变新来电 |
 | client.door | door.py#Door | 按铃→查看→延长或关闭 | 超时释放画面 |
 | client.update | update.py#nightly_request | 发现→等待窗口→请求安装 | 忙时延后 |
 | client.backup | backup.py#DeviceBackup | 保存→请求恢复→应用 | 恢复需匹配目标 |
@@ -165,7 +168,7 @@
 | hub.intent | handle/intentHandler.py#client_abort | 判意图→命中或转模型→结束 | 已打断请求不再执行 |
 | hub.command | agent/command_exec.py#handle | 匹配→调工具→回复或回退 | 失败不能重复执行有副作用的命令 |
 | hub.clear | agent/clear_command.py#is_confirm | 请求清理→确认或取消→结束 | 只处理对应上下文 |
-| hub.wake | agent/wake_arbiter.py#Arbiter | 多机候选→裁决→释放 | 避免同时响应 |
+| hub.wake | agent/wake_arbiter.py#Round | collecting→decided→expired | 按本轮固定窗口裁决一次，候选全撤回可提前结束，迟到请求复用结果 |
 | hub.sessions | agent/session_store.py#SessionStore | 选取→恢复或新建→回收 | 不跨设备或模型串会话 |
 | hub.api | agent/api_agent_session.py#ApiAgentSession | 请求→流式输出→结束或取消 | 释放响应流 |
 | hub.claude | agent/claude_session.py#ClaudeSession | 运行→中断→退出或恢复 | 中断确认后再复用 |
@@ -178,7 +181,7 @@
 | hub.integrations | integrations/common.py#Cache | 冷→载入→命中→过期 | 缓存按服务隔离 |
 | hub.rack | integrations/rack.py#forget_session | 登录→复用→失效重登 | 配置变化失效 |
 | hub.bell | integrations/doorbell.py#DoorWatch | 监听→触发→冷却→重连 | 同一次门铃去重 |
-| hub.call | agent/intercom.py#Call | 呼叫→振铃→接通或超时→挂断 | 挂断撤销超时 |
+| hub.call | agent/intercom.py#Call | ringing→connecting→connected→ended | 接听后拒绝振铃超时，投递失败或取消时释放占用并通知设备 |
 | hub.voice | agent/voice_clone.py#create | 上传→创建→刷新或删除 | 失败不冒充就绪 |
 | hub.album | agent/album.py#upload | 接收→处理→入册或清理 | 清理未完成导入 |
 | hub.photo | agent/photo_ask.py#ask_vision | 等图片→分析→结果或超时 | 只交付当前问题 |
