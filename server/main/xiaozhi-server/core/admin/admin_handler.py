@@ -1682,8 +1682,10 @@ class AdminHandler:
         self._require_login(request)
         devices = presence.snapshot(self._connected_ids())
         for row in devices:
+            row["history_key"] = health.device_key(row["device_id"])
+            row["trouble"] = device_health.trouble(row["device_id"])
             row.update(self.device_actions.view(row["device_id"]))
-        return self._json({"ok": True, "devices": devices})
+        return self._json({"ok": True, "devices": devices, "now": int(time.time())})
 
     async def handle_device_action(self, request: web.Request):
         self._require_login(request)
@@ -1715,7 +1717,8 @@ class AdminHandler:
         self._require_login(request)
         names = await self._blocking(self._device_names)
         items = await self._blocking(device_health.view)
-        return self._json({"ok": True, "devices": [{"device_id": d, "name": names.get(d, ""), **v} for d, v in sorted(items.items())]})
+        return self._json({"ok": True, "activity": await self._blocking(health.recent_activity),
+                           "devices": [{**v, "device_id": d, "name": names.get(d, "")} for d, v in sorted(items.items())]})
 
     async def handle_device_screenshot_request(self, request: web.Request):
         self._require_login(request)

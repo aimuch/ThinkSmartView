@@ -147,6 +147,7 @@ function openAcctMenu() {
     <button data-m="pw">修改密码</button>
     ${brandInfo.repo_url ? `<a href="${esc(brandInfo.repo_url)}" target="_blank" rel="noopener">${esc(brandInfo.repo_label || "仓库")} ↗<span>仓库</span></a>` : ""}
     <hr><button data-m="out" class="out">退出登录</button>`;
+  decorateConsole(m);
   document.body.appendChild(m);
   const top = Math.max(8, r.top - m.offsetHeight - 6);
   m.style.left = Math.min(r.left, innerWidth - m.offsetWidth - 8) + "px";
@@ -384,6 +385,10 @@ async function openPage(name, force) {
   const navName = name === "grokbot" ? "agents" : name;   // Grok Bot 页从「智能体」进去
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.page === navName));
   applyUi();  // 隐藏了的菜单项，正在看的那一页照样显示
+  if (innerWidth<=900) {
+    const active=$("nav").querySelector(".active");
+    if(active) $("nav").scrollLeft+=active.getBoundingClientRect().left-$("nav").getBoundingClientRect().left-8;
+  }
   const root = $("page");
   if (!force) root.innerHTML = '<p class="muted">加载中…</p>';
   try { await PAGES[name](root); }
@@ -473,7 +478,7 @@ function onDevicesError(e) {
 let onlineTimer = null;
 function watchOnline() {
   const refresh = async () => {
-    if (document.hidden || page.name === "status" || (page.name === "calls" && page.timer)) return;
+    if (document.hidden || page.name === "status" || (["calls","devices"].includes(page.name) && page.timer)) return;
     try { setOnline(await api("devices", undefined, true)); } catch (e) { onDevicesError(e); }
   };
   clearInterval(onlineTimer);

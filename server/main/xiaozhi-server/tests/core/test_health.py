@@ -6,6 +6,14 @@ from core.admin import presence
 from core.agent import health, services
 
 
+def test_recent_activity_limits_window_and_distinguishes_screens(monkeypatch):
+    end = health._hour()
+    monkeypatch.setattr(health, "_d", {"online": {
+        str(end): ["b"], str(end-23*3600): ["a","b"], str(end-24*3600): ["old"]
+    }})
+    assert health.recent_activity() == {"start": end-23*3600, "seen": {"a": [0], "b": [0,23]}}
+
+
 def test_hours_latency_and_online():
     since = health._hour() - 23 * 3600
     health.record("asr", True)

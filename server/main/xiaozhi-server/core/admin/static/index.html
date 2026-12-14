@@ -1166,6 +1166,7 @@
   }
 </style>
 <link rel="stylesheet" href="/admin/ui/replay.css">
+<link rel="stylesheet" href="/admin/ui/console.css">
 </head>
 <body>
 
@@ -1193,9 +1194,10 @@
     <div class="side-resize" id="side-resize" title="拖动调宽度，双击恢复"></div>
     <div class="brand"><div class="logo" data-logo></div><span data-brand-name>小麦网关</span><button class="side-col" id="side-col" type="button" title="收起侧栏">‹‹</button></div>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="ai-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset=".55" stop-color="#5b6cff"/><stop offset="1" stop-color="#1aa3d9"/></linearGradient></defs></svg>
-    <button id="find-page" type="button" aria-label="搜索页面" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">
+    <div class="side-tools"><button id="find-page" type="button" aria-label="搜索页面" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>搜索页面</span><kbd>⌘ K</kbd>
     </button>
+    <button id="width-btn" type="button" aria-label="内容宽度" aria-haspopup="dialog" title="内容宽度"></button></div>
     <nav class="nav" id="nav">
       <button data-page="status"><span class="ico">◎</span>状态</button>
       <button data-page="replay"><span class="ico">◷</span>运行回看</button>
@@ -1252,6 +1254,8 @@
 <script defer src="/admin/ui/speech.js"></script>
 <script defer src="/admin/ui/intent.js"></script>
 <script defer src="/admin/ui/devices.js"></script>
+<script defer src="/admin/ui/fleet.js"></script>
+<script defer src="/admin/ui/device-detail.js"></script>
 <script defer src="/admin/ui/media.js"></script>
 <script defer src="/admin/ui/family.js"></script>
 <script defer src="/admin/ui/agents.js"></script>
@@ -1259,6 +1263,7 @@
 <script defer src="/admin/ui/names.js"></script>
 <script defer src="/admin/ui/maintenance.js"></script>
 <script defer src="/admin/ui/layout.js"></script>
+<script defer src="/admin/ui/console.js"></script>
 <script defer src="/admin/ui/startup.js"></script>
 </body>
 </html>

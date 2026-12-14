@@ -345,6 +345,86 @@ def replay(page, folder):
     assert page.locator('.rp-turn').count() > 0
 
 
+def fleet(page, folder):
+    import time
+    rows = [dict(device_id='view-12345', name='客厅', state='idle', version='0.1.743', ready=True, history_key='a'*16),
+            dict(device_id='view-67890', name='书房', state='idle', version='0.1.743', ready=True),
+            dict(device_id='view-10001', name='卧室', state='offline', version='0.1.735', ready=False)]
+    for x in rows:
+        x['last_seen'] = int(time.time()) - (10800 if x['state']=='offline' else 4)
+    settings = {'devices': rows, 'global': dict(model='小麦', voice='晓晓', plugins=[]),
+                'options': dict(models=[], tts=[], personas=[], plugins=[])}
+    health = [dict(device_id=r['device_id'], at=int(time.time()), cpu=21+i*3, mem=58-i*8, temp=48+i*2,
+                   hub_ms=8+i*4, system='0.2.32', wifi=dict(ssid='家庭网络', signal=-56), state='idle',
+                   view=dict(view='main/home'), uptime=94860, client_uptime=600) for i,r in enumerate(rows[:2])]
+    requests = []
+
+    def control(route):
+        if route.request.method == 'GET':
+            return route.fulfill(json={'devices':rows})
+        body = route.request.post_data_json
+        requests.append(body)
+        if body.get('prepare'):
+            return route.fulfill(json={'token':'short-lived', 'expires':25})
+        return route.fulfill(json={'job':dict(action=body['action'],state='queued',message='等待设备领取')})
+
+    page.route('**/admin/api/device-settings', lambda r: r.fulfill(json=settings))
+    page.route('**/admin/api/device-actions', control)
+    activity = {'start':int(time.time()//3600-23)*3600,'seen':{'view-12345':list(range(24)),
+        'view-67890':[i for i in range(24) if i!=8], 'view-10001':list(range(13))}}
+    page.route('**/admin/api/device-health', lambda r: r.fulfill(json={'devices':health,'activity':activity}))
+    page.route('**/admin/api/wake-arbiter', lambda r:r.fulfill(json=dict(enabled=True, windows=[1,2], window=1, history=[])))
+    page.goto(ORIGIN + '/admin#devices')
+    page.wait_for_selector('#fm-detail [data-act="reboot"]')
+    page.set_viewport_size({'width': 1340,'height':975})
+    capture(page,'devices',folder)
+    assert page.locator('#page h1[data-symbol=devices]').count()==1
+    assert page.locator('.fm-history a').count()==72
+    assert page.locator('.fm-history a').first.get_attribute('href').startswith('#replay/device-'+'a'*16+'/')
+    page.click('#width-btn')
+    page.click('[data-w=fixed]')
+    page.set_viewport_size({'width': 1750,'height':950})
+    assert page.locator('#page').bounding_box()['width']==1080
+    page.reload()
+    page.wait_for_selector('#fm-detail [data-act]')
+    assert page.locator('#page').bounding_box()['width']==1080
+    page.click('#width-btn')
+    page.click('[data-w=fluid]')
+    assert page.locator('#page').bounding_box()['width']>1440
+    page.click('[data-filter=offline]')
+    assert page.locator('[data-act=shutdown]').is_disabled()
+    page.click('[data-filter=all]')
+    page.fill('#fm-search','书房')
+    assert page.locator('[data-dev]').count()==1
+    page.click('[data-act=shutdown]')
+    page.wait_for_selector('.power-dialog[open]')
+    assert '书房' in page.locator('#power-heading').inner_text()
+    page.keyboard.press('Escape')
+    assert all(x.get('prepare') for x in requests)
+    page.fill('#fm-search','')
+    page.click('[data-dev="view-12345"]')
+    page.click('[data-view=wake]')
+    page.wait_for_selector('#wa-on')
+    page.click('[data-view=fleet]')
+    page.set_viewport_size({'width':390,'height':844})
+    page.evaluate("saveUi({theme:'dark'})")
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    if folder:
+        page.screenshot(path=folder/'devices-mobile.png', full_page=True)
+    page.tap('[data-act=reboot]')
+    page.wait_for_selector('.power-dialog [value=yes]:enabled')
+    capture(page,'confirm-reboot',folder)
+    page.tap('.power-dialog [value=yes]')
+    page.wait_for_selector('.fm-result.wait')
+    assert requests[-1]=={'device':'view-12345','action':'reboot','token':'short-lived'}
+    assert page.locator('[data-act=shutdown]').is_disabled()
+    page.tap('[data-dev="view-67890"]')
+    assert page.locator('.fm-result').count()==0
+    page.tap('[data-act=locate]')
+    page.wait_for_selector('.fm-result.wait')
+    assert requests[-1]=={'device':'view-67890','action':'locate'}
+
+
 def admin(page, folder):
     page.goto(ORIGIN + '/admin')
     page.wait_for_selector('#devices')
@@ -384,7 +464,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     with sync_playwright() as pw:
         browser = getattr(pw, args.engine).launch(executable_path=args.executable)
-        for scenario in (device, screen_reports, admin, replay):
+        for scenario in (device, screen_reports, admin, replay, fleet):
             page = browser.new_page(viewport={'width': 1280, 'height': 800}, has_touch=True, timezone_id='Asia/Shanghai')
             page.set_default_timeout(5000)
             errors = []

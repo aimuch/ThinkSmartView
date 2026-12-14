@@ -127,6 +127,18 @@ def device_key(device):
     return hashlib.sha256(device.encode()).hexdigest()[:16] if device else ""
 
 
+def recent_activity():
+    """24 hourly observations for the devices page, with no transcripts or raw events."""
+    start = _hour() - 23 * 3600
+    seen = {}
+    with _lock:
+        online = _load()["online"]
+        for i in range(24):
+            for device in online.get(str(start + 3600 * i), ()):
+                seen.setdefault(device, []).append(i)
+    return {"start": start, "seen": seen}
+
+
 def history_snapshot(since):
     """Copy only the bounded health counters under the writer lock. No DB or rendering here."""
     with _lock:

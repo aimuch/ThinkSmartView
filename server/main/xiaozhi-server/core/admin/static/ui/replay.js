@@ -46,7 +46,8 @@ const renderReplay = (() => {
     const current = () => page.name === "replay" && page.ticket === ticket;
     const name = k => data.devices[k]?.name || "来源未确认";
     const hour = t => Math.floor(t / 3600) * 3600;
-    const entry = +hashTab() || 0;
+    const deviceEntry = /^device-([a-f0-9]{16})(?:\/(\d+))?$/.exec(hashTab() || "");
+    const entry = +(deviceEntry?.[2] || hashTab()) || 0;
     root.innerHTML = `<div class="rp">
       <div class="page-head"><div><h1>运行回看</h1><p class="sub" id="rp-stamp">正在读取网关记录…</p></div>
         <div class="rp-controls"><select id="rp-focus" aria-label="聚焦设备"><option value="">全部设备</option></select>
@@ -80,6 +81,7 @@ const renderReplay = (() => {
         }).reverse().sort((a,b) => b.t-a.t);
         selected = null;
         if (initial && entry) { cursor = hour(entry); if (cursor < data.hours.at(-24)?.t) span = 168; }
+        if (initial && deviceEntry) focus = deviceEntry[1];
         if (!data.devices[focus]) focus = "";
         $("rp-focus").innerHTML = options([["","全部设备"],...Object.entries(data.devices).map(([k,v]) => [k,v.name])], focus);
         $("rp-stamp").textContent = "记录截至 " + stamp(data.now) + " · 按本地时间显示" + (data.capped ? " · 仅保留最近 2,000 条响应" : "");

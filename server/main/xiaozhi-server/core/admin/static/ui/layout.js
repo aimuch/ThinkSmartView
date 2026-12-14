@@ -2,7 +2,8 @@
 // ---------- [xiaozhi-hub] 界面（设计画布第 9 块）：主题、强调色、宽度、侧栏、密度、菜单顺序；抽屉；可调表格 ----------
 // 都是这台浏览器自己的偏好，存在 localStorage；读写失败（隐私模式）时用默认值，页面照常能用。
 const UI_KEY = "xhub-ui", TABLE_KEY = "xhub-tables";
-const UI_DEFAULT = { theme: "auto", accent: "blue", width: "fixed", side: "full", density: "comfy", nav: [], hidden: [] };
+const UI_DEFAULT = { theme: "auto", accent: "blue", width: "fluid", side: "full", density: "comfy", nav: [], hidden: [] };
+const CONTENT_WIDTHS = [["fluid", "自适应"], ["fixed", "1080"], ["wide", "1280"], ["xl", "1440"]];
 const store = {
   get(k, d) { try { return Object.assign(Array.isArray(d) ? [] : {}, d, JSON.parse(localStorage.getItem(k) || "null") || {}); } catch (e) { return { ...d }; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
@@ -13,6 +14,8 @@ ui.nav = (ui.nav || []).map((p) => (p === "grokbot" ? "agents" : p));
 ui.hidden = (ui.hidden || []).map((p) => (p === "grokbot" ? "agents" : p));
 function applyUi() {
   const r = document.documentElement;
+  if (!CONTENT_WIDTHS.some(([k]) => k === ui.width)) ui.width = "fluid";
+  $("width-btn").title = "内容宽度 · " + CONTENT_WIDTHS.find(([k]) => k === ui.width)[1];
   if (ui.theme === "auto") delete r.dataset.theme; else r.dataset.theme = ui.theme;
   r.dataset.accent = ui.accent; r.dataset.width = ui.width; r.dataset.side = ui.side; r.dataset.density = ui.density;
   r.style.setProperty("--side-w", `${Math.min(SIDE_MAX, Math.max(SIDE_MIN, +ui.sideW || 232))}px`);
@@ -71,7 +74,7 @@ document.querySelectorAll("#nav button[data-page] .ico").forEach((el) => {
 (() => {
   const hints = {
     replay: "时间机器、回放、拓扑图、流水线、响应耗时、慢请求、故障、异常、设备掉线",
-    status: "在线设备、心跳、最近事件、OTA 地址", devices: "设备配置、音色、人设、健康、截图",
+    status: "在线设备、心跳、最近事件、OTA 地址", devices: "设备配置、音色、人设、健康、截图、远程关机、重启、定位设备、识别、唤醒、打招呼",
     kids: "儿童模式、时间限制、学习记录", album: "照片、待机页、NAS 文件夹", how: "语音流程、耗时、提示词",
     llm: "LLM、API Key、看图、Ollama", calls: "模型别名、呼名", agents: "Claude Code、DSH、Grok Bot、Dify",
     memory: "聊天记录、对话总结", cost: "账单、Token、价格、额度", asr: "ASR、转文字、热词",
@@ -185,7 +188,7 @@ function renderUiDrawer(body) {
   body.innerHTML = `
     <label class="ui-field">主题${seg("theme", [["auto", "跟随系统"], ["light", "浅色"], ["dark", "深色"]])}</label>
     <div class="ui-field">强调色<div class="swatches">${Object.entries(ACCENTS).map(([k, c]) => `<button data-accent="${k}" class="${ui.accent === k ? "on" : ""}" style="background:${c}" aria-label="${k}"></button>`).join("")}</div></div>
-    <label class="ui-field">内容宽度${seg("width", [["fixed", "固定 1080"], ["fluid", "自适应铺满"]])}</label>
+    <div class="ui-field">内容宽度（像素）${seg("width", CONTENT_WIDTHS)}</div>
     <label class="ui-field">侧栏${seg("side", [["full", "展开"], ["rail", "图标"], ["drawer", "抽屉"]])}<span class="small">窗口窄于 900px 时侧栏变成顶部的一排。</span></label>
     <label class="ui-field">密度${seg("density", [["comfy", "舒适"], ["compact", "紧凑"]])}</label>
     <div class="ui-field">菜单顺序（拖动排序，只在组内排；点 ⊘ 隐藏，当前页总会显示）<div class="nav-order" id="nav-order">${order.map((p) =>
