@@ -106,7 +106,9 @@ async def until(cond, seconds=15):
 async def test_ring_answer_talk_hangup(hub, monkeypatch):
     d = device(hub['url'], monkeypatch)
     d.start()
-    phone = aiortc.RTCPeerConnection()
+    # 两个对端都在本机。只用回环地址传输真实音视频，不依赖外网 STUN 或可用的局域网网卡。
+    monkeypatch.setattr('aioice.ice.get_host_addresses', lambda use_ipv4, use_ipv6: ['127.0.0.1'])
+    phone = aiortc.RTCPeerConnection(aiortc.RTCConfiguration(iceServers=[]))
     phone.addTrack(Tone())
     phone.addTrack(Color())
     heard = []

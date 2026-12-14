@@ -92,6 +92,13 @@ def test_repeats():
     assert alarms.next_time(sunday, '10:00', datetime.datetime(2026, 11, 8, 10, 0)) == datetime.datetime(2026, 11, 15, 10, 0)
 
 
+def test_next_workday_after_long_holiday(monkeypatch):
+    after = datetime.datetime(2026, 9, 30, 7)
+    back = datetime.datetime(2026, 10, 9, 7)
+    monkeypatch.setattr(alarms.cn_workday, 'is_workday', lambda date: date >= back.date())
+    assert alarms.next_time({'type': 'workdays'}, '07:00', after) == back
+
+
 def test_monthly_on_a_day_the_month_lacks_rings_on_its_last_day():
     m31 = alarms.normalize_repeat({'type': 'monthly', 'day': 31})
     t = datetime.datetime(2026, 10, 31, 8, 0)
@@ -300,6 +307,9 @@ def test_snooze_on_a_repeating_alarm_keeps_its_rule(tmp_path):
     assert a.snooze(10, ringing=ring) == [item]
     a.finish(ring, clock(), answered=True)
     assert at(item['at']) == datetime.datetime(2026, 11, 4, 7, 0) and at(item['snooze']) == datetime.datetime(2026, 11, 3, 7, 10)
+    preview = a.view(item)
+    assert preview['rule'] == {'type': 'daily'} and preview['time'] == '07:00'
+    assert preview['at'] == item['snooze'] and preview['scheduled_at'] == item['at']
     clock.t = item['snooze']
     ring, _ = a.take_due(clock())
     a.finish(ring, clock(), answered=True)

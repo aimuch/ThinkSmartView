@@ -502,9 +502,7 @@ async function loadCallInfo() {
       : esc(r.reason || '网关上还没装好 Tailscale');
   } catch (e) { $('callUrl').textContent = '连不上小麦网关'; }
 }
-document.addEventListener('click', e => { if (e.target.closest('[data-pane="family"]')) loadCallInfo(); });
 window.loadCallInfo = loadCallInfo;
-loadCallInfo();
 
 
 /* ---------------- 门口来人（设计画布第 86 块） ---------------- */

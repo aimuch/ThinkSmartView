@@ -99,7 +99,7 @@ function renderQuiet() {
     : q.dnd && (b.dataset.dnd === 'forever' ? q.dnd_until === -1 : false)));
 }
 async function sendQuiet(changes) {
-  if (DEMO) { ui.quiet = Object.assign({}, ui.quiet || {}, changes); return renderQuiet(); }
+  if (DEMO !== null) { ui.quiet = Object.assign({}, ui.quiet || {}, changes); return renderQuiet(); }
   const r = await postJson('/api/quiet', changes);
   if (r && r.ok) { ui.quiet = r.quiet; if (ui.status) ui.status.quiet = r.quiet; renderQuiet(); }   // 没成 postJson 已经提示了
 }
@@ -853,8 +853,9 @@ const MU_MODES = { loop: ['⇄', '列表循环'], one: ['↻', '单曲循环'], 
 const muTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 // 歌的进度：now.at 是 since 那一刻放到的秒数；暂停时不走。仪表盘、设置页、播放条里带 data-mu 的进度条每秒对一次
 function muAt(now) { return Math.max(0, now.at + (now.paused ? 0 : Date.now() / 1000 - now.since)); }
-function muProgress(now) {
-  const at = muAt(now), d = now.duration;
+function muProgress(now, stable = false) {
+  // 仪表盘用播放事件里的起点比较卡片内容，走动的进度交给 muTick。
+  const at = stable ? now.at : muAt(now), d = now.duration;
   return `<div class="mu-prog" data-mu="1"><i style="width:${d ? Math.min(100, at / d * 100) : 0}%"></i></div>`;
 }
 function muCover(now, cls) {
@@ -1918,8 +1919,8 @@ function renderAlarms() {
   // home: the running countdowns and the next alarm or reminder
   const timers = a.items.filter(v => v.kind === 'timer').slice(0, 3);
   const next = a.items.find(v => v.kind !== 'timer');
-  const chips = timers.map(v => `<div class="na timer">倒计时 <b data-left="${v.at}">${left(v.at)}</b>${v.label ? esc(v.label) : ''}</div>`);
-  if (next) chips.push(`<div class="na">${KIND_ICON[next.kind]} <b>${dayText(next.at)} ${hhmm(next.at)}</b>${esc(next.label || '')}</div>`);
+  const chips = timers.map(v => `<button class="na timer" data-schedule>倒计时 <b data-left="${v.at}">${left(v.at)}</b>${v.label ? `<span>${esc(v.label)}</span>` : ''}</button>`);
+  if (next) chips.push(`<button class="na" data-schedule>${KIND_ICON[next.kind]} <b>${dayText(next.at)} ${hhmm(next.at)}</b>${next.label ? `<span>${esc(next.label)}</span>` : ''}</button>`);
   if (!a.synced && a.items.length) chips.unshift('<div class="na paused">时间未同步，闹钟暂停</div>');
   chips.push(...daysChips());
   $('nextAlarms').innerHTML = chips.join('');
@@ -1933,10 +1934,12 @@ function renderAlarms() {
   $('tones').innerHTML = Object.entries(a.tones || {}).map(([k, name]) =>
     `<button data-tone="${esc(k)}" class="${k === a.tone ? 'on' : ''}">${esc(name)}</button>`).join('');
   // home: the missed ones (newest first, at most 3 shown) until 知道了
-  $('missedBox').hidden = !a.missed.length;
-  $('missedList').innerHTML = a.missed.slice(0, 3).map(m =>
+  $('missedBox').hidden = $('missedSettings').hidden = !a.missed.length;
+  const missed = a.missed.map(m =>
     `<div class="mh"><b>${dayText(m.at)} ${hhmm(m.at)}</b>${KIND_ICON[m.kind] || ''}${m.label ? ' · ' + esc(m.label) : ''}` +
-    `<small>${m.why === 'off' ? '设备关着' : m.why === 'busy' ? '当时一直在忙，没有播' : m.kind === 'reminder' ? '提醒了 3 分钟没人停' : '响了 10 分钟没人停'}</small></div>`).join('') +
+    `<small>${m.why === 'off' ? '设备关着' : m.why === 'busy' ? '当时一直在忙，没有播' : m.kind === 'reminder' ? '提醒了 3 分钟没人停' : '响了 10 分钟没人停'}</small></div>`);
+  $('missedHistory').innerHTML = missed.join('');
+  $('missedList').innerHTML = missed.slice(0, 3).join('') +
     (a.missed.length > 3 ? `<div class="mh more">还有 ${a.missed.length - 3} 条</div>` : '');
   renderAlarmVol();
   renderRing();
@@ -1950,10 +1953,16 @@ function renderRing() {
   $('ringLabel').textContent = items.map(v => v.label).filter(Boolean).join('、');
   $('ringNote').textContent = (r.notes || []).join('；');
 }
+function updateCountdowns(root) {
+  for (const el of root.querySelectorAll('[data-left]')) {
+    const text = left(Number(el.dataset.left));
+    if (el.textContent !== text) el.textContent = text;
+  }
+}
 function tickAlarms() {
-  for (const el of document.querySelectorAll('[data-left]')) el.textContent = left(Number(el.dataset.left));
   const timer = ui.alarms.items.find(v => v.kind === 'timer');
-  $('timerText').textContent = timer ? left(timer.at) : '';
+  if (timer) updateCountdowns(document);
+  setText('timerText', timer ? left(timer.at) : '');
 }
 $('alarmList').addEventListener('click', e => {
   const b = e.target.closest('.al-del');
@@ -1973,8 +1982,12 @@ $('tones').addEventListener('click', e => {
   if (DEMO) { ui.alarms.tone = b.dataset.tone; return renderAlarms(); }
   postJson('/api/alarm-tone', { tone: b.dataset.tone }).then(() => postJson('/api/alarm-tone', { tone: b.dataset.tone, preview: true }));
 });
-$('missedClear').addEventListener('click', () => (DEMO ? handlers.alarms(Object.assign({}, ui.alarms, { missed: [] }))
-                                                       : postJson('/api/alarms/missed/clear')));
+function acknowledgeMissed() {
+  if (DEMO !== null) handlers.alarms({ ...ui.alarms, missed: [] });
+  else postJson('/api/alarms/missed/clear');
+}
+$('missedClear').addEventListener('click', acknowledgeMissed);
+$('ackMissed').addEventListener('click', acknowledgeMissed);
 $('ringStop').addEventListener('click', () => post('/api/alarms/stop'));
 $('ringSnooze').addEventListener('click', () => {
   if (DEMO) return post('/api/alarms/snooze');
@@ -2115,7 +2128,7 @@ if (DEMO !== null) {
                 job: kind === 'busy' ? { state: 'downloading', version: '0.3.0', progress: .42, time: now, component: 'system' }
                    : kind === 'failed' ? { state: 'rolled_back', version: '0.3.0', time: now, component: 'system',
                                            message: '系统层 0.3.0 没装成功（屏幕界面没有启动起来），已退回 0.2.0' } : null };
-  if (kind) { setPane('system'); $('settings').classList.add('on'); }
+  if (kind) document.addEventListener('DOMContentLoaded', () => { setPane('system'); $('settings').classList.add('on'); });
 }
 
 /* ---- settings: chat history (kept on the hub; clearing also clears the hub's copy) ---- */
@@ -2171,7 +2184,7 @@ async function renderIp() {
   $('ipSub').textContent = !ip ? '连上 WiFi 后这里显示设备的地址'
     : admin ? `网关后台：在同一网络的电脑上打开 ${admin}` : '网关后台的地址在网关连上后显示';
 }
-$('btnSettings').addEventListener('click', () => { $('settings').classList.add('on'); renderIp(); renderWifiCard(); });
+$('btnSettings').addEventListener('click', () => $('settings').classList.add('on'));
 /* ---- settings: WiFi (the kiosk shell scans and joins: thinksmart-kiosk.py, the same code as its welcome page) ---- */
 // The shell answers the client's page only on the device's own screen (127.0.0.1); window.thinksmartShell
 // says it can. An older shell can't: the card then only says so.
@@ -2794,7 +2807,7 @@ function setPanes() {
 function renderSetNav() {
   const dots = new Set([...document.querySelectorAll('#setNav .set-dot.on')].map(d => d.parentElement.dataset.pane));
   $('setNav').innerHTML = setPanes().map(([g, items]) => `<div class="set-grp"><span>${esc(g)}</span></div>` + items.map(([k, name, short]) =>
-    `<button data-pane="${k}"><span class="set-ico"><svg viewBox="0 0 24 24" aria-hidden="true">${SET_ICONS[k] || SET_ICONS.other}</svg></span>`
+    `<button data-pane="${k}" aria-label="${esc(name)}"><span class="set-ico"><svg viewBox="0 0 24 24" aria-hidden="true">${SET_ICONS[k] || SET_ICONS.other}</svg></span>`
     + `<span class="set-name"><b class="long">${esc(name)}</b><b class="short">${esc(short)}</b></span><i class="set-dot${dots.has(k) ? ' on' : ''}"></i></button>`).join('')).join('');
   for (const [, items] of setPanes()) for (const [k, name, , sub] of items) {
     const pane = document.querySelector(`.set-pane[data-pane="${k}"]`);
@@ -2806,24 +2819,36 @@ function setNavDot(key, on) {
   const b = document.querySelector(`#setNav button[data-pane="${key}"] .set-dot`);
   if (b) b.classList.toggle('on', !!on);
 }
-var perfMiniTimer = null;   // var：演示模式在脚本前面就会调 setPane
+let perfMiniTimer = null;
 function setPane(name) {
   name = SET_RENAMED[name] || name;
-  if (!document.querySelector(`.set-pane[data-pane="${name}"]`)) name = 'screen';
-  document.querySelectorAll('.set-pane').forEach(p => p.classList.toggle('on', p.dataset.pane === name));
+  const panes = [...document.querySelectorAll('.set-pane')];
+  if (!panes.some(p => p.dataset.pane === name)) name = 'screen';
+  panes.forEach(p => p.classList.toggle('on', p.dataset.pane === name));
   document.querySelectorAll('#setNav button[data-pane]').forEach(b => {
     const on = b.dataset.pane === name;
     b.classList.toggle('on', on); b.setAttribute('aria-current', on ? 'page' : 'false');
     if (on) requestAnimationFrame(() => b.scrollIntoView({ block: 'nearest' }));   // 先画出新的一页，再对齐左边的列表
   });
   $('setPanel').scrollTop = 0;
-  if (name === 'voice') loadVoice();
   try { localStorage.setItem('setPane', name); } catch (e) {}
+  refreshPane();
+}
+// 侧栏、搜索、语音跳转都走这里。打开设置和切换分类在同一帧发生时，避免请求两遍。
+let visiblePane = '';
+function refreshPane() {
   perfMini();
+  const name = $('settings').classList.contains('on') ? document.querySelector('.set-pane.on')?.dataset.pane : '';
+  if (visiblePane === name) return;
+  visiblePane = name;
+  if (name === 'voice') loadVoice().catch(() => {});
+  if (name === 'system') tzLoad();
+  if (name === 'net') { ncLoad(); renderIp(); renderWifiCard(); }
+  if (name === 'family' && window.loadCallInfo) window.loadCallInfo();
 }
 function perfMini() {
   const pane = document.querySelector('.set-pane.on');
-  const on = $('settings').classList.contains('on') && pane && pane.dataset.pane === 'system';
+  const on = $('settings').classList.contains('on') && pane && pane.dataset.pane === 'system' && $('setResults').hidden;
   if (on && !perfMiniTimer) { loadPerfMini(); perfMiniTimer = setInterval(loadPerfMini, 2000); }
   if (!on && perfMiniTimer) { clearInterval(perfMiniTimer); perfMiniTimer = null; }
   if (on && !usbTimer) { loadUsb(); usbTimer = setInterval(loadUsb, 3000); }   // U 盘插上要一两秒才挂好
@@ -2831,7 +2856,7 @@ function perfMini() {
 }
 
 /* ---- USB 接口（usb.py，设计画布第 46 块） ---- */
-var usbTimer = null;   // var：演示模式在脚本前面就会调 setPane
+let usbTimer = null;
 async function loadUsb() {
   if (DEMO) return;
   try { ui.usb = await (await fetch('/api/usb', { cache: 'no-store' })).json(); renderUsb(); } catch (e) { /* 下次再问 */ }
@@ -2953,11 +2978,7 @@ $('setResize').addEventListener('pointerdown', e => {
   bar.addEventListener('pointerup', up, { once: true }); bar.addEventListener('pointercancel', up, { once: true });
 });
 applySetNav(false);
-new MutationObserver(perfMini).observe($('settings'), { attributes: true, attributeFilter: ['class'] });
-new MutationObserver(() => {   // 打开设置时停在「语音」：读一次这台设备的音色
-  const pane = document.querySelector('.set-pane.on');
-  if ($('settings').classList.contains('on') && pane && pane.dataset.pane === 'voice') loadVoice();
-}).observe($('settings'), { attributes: true, attributeFilter: ['class'] });
+new MutationObserver(refreshPane).observe($('settings'), { attributes: true, attributeFilter: ['class'] });
 setPane((() => { try { return localStorage.getItem('setPane'); } catch (e) { return null; } })() || 'screen');
 $('perfClose').addEventListener('click', () => openPerf(false));
 
@@ -3432,10 +3453,6 @@ $('ncDns').addEventListener('click', e => { const b = e.target.closest('[data-nc
 $('ncProxy').addEventListener('click', e => { const b = e.target.closest('[data-ncproxy]'); if (b) { nc.proxy = b.dataset.ncproxy; ncRender(); } });
 $('ncTest').addEventListener('click', () => ncRun(true));
 $('ncSave').addEventListener('click', () => ncRun(false));
-document.addEventListener('click', e => { if (e.target.closest('#setNav button[data-pane="net"]')) ncLoad(); }, true);
-// 打开设置时停在「网络」这一类：那时再读（不在每次打开页面时都叫 root 小助手）
-new MutationObserver(() => { if ($('settings').classList.contains('on') && !nc.cur && document.querySelector('.set-pane[data-pane="net"].on')) ncLoad(); })
-  .observe($('settings'), { attributes: true, attributeFilter: ['class'] });
 
 // 凌晨自动更新（来自 fubin0478/thinksmart-view）：客户端在 3:30–4:30 空闲时替你点「更新」
 $('autoUpdSwitch').addEventListener('click', async () => {
@@ -3586,7 +3603,6 @@ $('tzList').addEventListener('click', async e => {
   if (r.ok) { toast(r.deferred_reload ? '时区改好了，通话或投屏结束后屏幕重开一下' : '时区改好了，屏幕马上重开一下'); tz.cur = r; $('tzPick').hidden = true; $('tzBtn').textContent = '换一个'; tzLoad(); }
   else { b.disabled = false; toast(r.error || '没改成', 'error'); }
 });
-document.addEventListener('click', e => { if (e.target.closest('#setNav button[data-pane="system"]') || e.target.closest('#btnSettings')) tzLoad(); }, true);
 
 /* 设置里那几张要问一下才知道显不显示、长什么样的卡片，页面一打开就先问好：点开设置时它们已经在原位，不会过半秒才冒出来、
    把下面的卡片往下推一大截（2026-12-13 书房逐帧实测：USB 卡片 327 毫秒才出来，整页长了 278 像素）。开着设置时照旧定时刷新 */

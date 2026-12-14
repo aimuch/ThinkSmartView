@@ -116,7 +116,8 @@ def next_time(rule, hhmm, after):
                 return t
             year, month = (year + 1, 1) if month == 12 else (year, month + 1)
     else:
-        for i in range(9):
+        # 长假可能连续休 8 天，今天刚响过时第 9 天才有下一个工作日。
+        for i in range(16):
             date = after.date() + datetime.timedelta(days=i)
             t = datetime.datetime.combine(date, datetime.time(h, m))
             if t > after and _on_day(rule, date):
@@ -383,6 +384,8 @@ class Alarms:
         return {'id': item['id'], 'kind': item['kind'], 'type': KINDS[item['kind']], 'label': item['label'],
                 'at': t, 'when': describe_when(t, now) if t else '', 'in': describe_in(t, now) if t else '',
                 'repeat': describe_repeat(item['repeat']), 'snoozed': item.get('snooze') is not None,
+                # 日程预览不能从展示文案反推重复规则，再睡时间也不等于下一次正常响铃。
+                **({'rule': item['repeat'], 'time': item['time'], 'scheduled_at': item['at']} if item['repeat'] else {}),
                 'spoken': item.get('clip')}
 
 

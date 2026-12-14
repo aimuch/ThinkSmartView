@@ -12,17 +12,18 @@ def toolbox(tmp_path, monkeypatch):
     return tb
 
 
-def _next_hour():
-    """下一个整点（这地方是 UTC+1）：写死日期的话，过了那天就被当成过去的小时滤掉。"""
+def _forecast():
+    """固定白天和夜间各一小时，日期用当地明天，避免时钟走到晚上让用例失败。"""
     import datetime
-    t = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)
-    return t.strftime('%Y-%m-%dT%H:00')
+    zone = datetime.timezone(datetime.timedelta(hours=1))
+    tomorrow = datetime.datetime.now(zone).date() + datetime.timedelta(days=1)
+    return [{'temp': 11, 'code': 0, 'at': f'{tomorrow}T{hour}:00'} for hour in (12, 21)]
 
 
 async def fake_hub(path):
     assert path.startswith('/kiosk/weather?ll=')
     return {'ok': True, 'weather': {'temp': 12.3, 'code': 61, 'text': '小雨', 'is_day': 1, 'utc_offset': 3600,
-                                    'hours': [{'temp': 11, 'code': 0, 'at': _next_hour()}],
+                                    'hours': _forecast(),
                                     'days': [{'iso': '2026-12-11', 'min': 5, 'max': 13}]}}
 
 
@@ -39,7 +40,7 @@ async def test_endpoints_answer(toolbox):
         sh = items['Asia/Shanghai']
         assert sh['now']['temp'] == 12 and sh['now']['icon'] == '305' and sh['now']['text'] == '小雨'
         assert sh['days'] == {'2026-12-11': [5, 13]}
-        assert sh['hours'][0][2] == '100'
+        assert [h[2] for h in sh['hours']] == ['100', '150']
 
 
 @pytest.mark.asyncio

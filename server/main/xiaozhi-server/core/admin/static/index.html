@@ -59,6 +59,7 @@
   .logo.xl { width: 60px; height: 60px; border-radius: 16px; font-size: 34px; }
   .nav button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; border: 0;
                 background: none; color: inherit; cursor: pointer; text-align: left; margin-bottom: 2px; }
+  #nav [hidden] { display: none !important; }
   .nav button:hover { background: var(--side-hover); color: #e2e8f0; }
   .nav button.active { background: var(--side-hover); color: #fff; box-shadow: inset 3px 0 0 #818cf8; }
   /* 图标放在圆角小方块里（设计画布第 28 块）；图标本身由脚本换成线条 SVG */
@@ -1134,6 +1135,35 @@
   .c-heat i { height: 22px; border-radius: 3px; background: var(--accent); display: block; }
   .u-table tr[data-rank] { cursor: pointer; } .u-table tr[data-rank]:hover td { background: var(--soft); }
   @media (max-width: 900px) { .c-kpis { grid-template-columns: 1fr 1fr; } .c-two { grid-template-columns: 1fr; } }
+  /* 后台快速跳转，沿用侧栏的顺序、显隐与图标。 */
+  #find-page { display: flex; align-items: center; gap: 10px; padding: 0 10px; flex: none; height: 38px; margin: 0 0 14px;
+    border: 1px solid #ffffff24; border-radius: 10px; color: var(--side-text); background: #ffffff08; cursor: pointer; white-space: nowrap; }
+  #find-page:hover { background: var(--side-hover); color: #fff; }
+  #find-page svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
+  #find-page kbd { margin-left: auto; font: inherit; font-size: 12px; }
+  :root[data-side="rail"] #find-page { justify-content: center; }
+  :root[data-side="rail"] #find-page :is(span, kbd) { display: none; }
+  #page-search { margin: min(13vh, 112px) auto auto; width: min(540px, calc(100% - 24px)); padding: 0; color: var(--text); background: var(--card);
+    border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 80px #02061740; overflow: hidden; }
+  #page-search::backdrop { background: #060b1f66; }
+  .ps-top { display: flex; align-items: center; padding: 8px 14px 8px 20px; border-bottom: 1px solid var(--line); gap: 12px; }
+  #ps-query { background: none; color: inherit; border: 0; padding: 0; outline: none; font-size: 17px; min-width: 0; height: 44px; flex: 1; box-shadow: none; }
+  #ps-close { background: none; border: 0; cursor: pointer; color: var(--accent); height: 44px; }
+  #ps-list { max-height: min(52dvh, 400px); overflow-y: auto; overscroll-behavior: contain; padding: 8px; }
+  #ps-list [role="option"] { display: flex; align-items: center; padding: 10px 12px; gap: 12px; border-radius: 11px; cursor: pointer; }
+  #ps-list [aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
+  #ps-list [role="option"]:hover { box-shadow: inset 0 0 0 1px var(--accent-line); }
+  #ps-list .ico { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--soft); color: var(--accent); }
+  #ps-list svg { width: 18px; height: 18px; }
+  #ps-list small { display: block; color: var(--muted); font-size: 13px; }
+  #ps-list .ps-group { margin-left: auto; flex: none; }
+  #ps-list p { text-align: center; padding: 26px 0; }
+  #ps-foot { border-top: 1px solid var(--line); padding: 10px 20px; font-size: 12px; color: var(--muted); }
+  @media (max-width: 900px) {
+    #find-page { margin: 0; padding: 0; width: 38px; justify-content: center; }
+    #find-page span, #find-page kbd, #ps-foot { display: none; }
+    #page-search { margin-top: 12px; }
+  }
 </style>
 </head>
 <body>
@@ -1162,6 +1192,9 @@
     <div class="side-resize" id="side-resize" title="拖动调宽度，双击恢复"></div>
     <div class="brand"><div class="logo" data-logo></div><span data-brand-name>小麦网关</span><button class="side-col" id="side-col" type="button" title="收起侧栏">‹‹</button></div>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="ai-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset=".55" stop-color="#5b6cff"/><stop offset="1" stop-color="#1aa3d9"/></linearGradient></defs></svg>
+    <button id="find-page" type="button" aria-label="搜索页面" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>搜索页面</span><kbd>⌘ K</kbd>
+    </button>
     <nav class="nav" id="nav">
       <button data-page="status"><span class="ico">◎</span>状态</button>
       <button data-page="devices"><span class="ico">▣</span>设备</button>
@@ -1197,6 +1230,12 @@
   </aside>
   <main id="page"></main>
 </div>
+<dialog id="page-search" aria-label="搜索后台页面">
+  <div class="ps-top"><input id="ps-query" type="search" autocomplete="off" autofocus placeholder="搜索页面或功能" aria-label="搜索页面或功能" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="ps-list">
+    <button type="button" id="ps-close">取消</button></div>
+  <div id="ps-list" role="listbox" aria-label="匹配页面"></div>
+  <div id="ps-foot">↑ ↓ 选择　 ↵ 打开　 Esc 关闭</div>
+</dialog>
 <div id="toast"></div>
 <button id="nav-toggle" aria-label="菜单">☰</button>
 <div class="scrim" id="scrim"></div>
@@ -1280,7 +1319,8 @@ function applyBrand(b) {
   document.querySelectorAll("[data-brand-name]").forEach((el) => (el.textContent = brandInfo.name));
   const title = PAGE_TITLES[page.name];
   document.title = brandInfo.name + (title ? " · " + title : " · 管理后台");
-  $("favicon").href = "/admin/favicon?v=" + encodeURIComponent(brandInfo.icon.kind + (brandInfo.icon.value || "").length + brandInfo.icon.value.slice(-12));
+  const value = brandInfo.icon.value || "";
+  $("favicon").href = "/admin/favicon?v=" + encodeURIComponent(brandInfo.icon.kind + value.length + value.slice(-12));
 }
 const PAGE_TITLES = { status: "状态", how: "工作原理", llm: "大模型", calls: "称呼", grokbot: "Grok Bot", agents: "智能体", devices: "设备", memory: "记忆", cost: "费用",
   asr: "语音识别", tts: "语音合成", intent: "意图识别", update: "更新网关", kids: "孩子和学习", album: "家庭相册",
@@ -1295,6 +1335,7 @@ async function route() {
   if (st.session_expires) $("acct-sub").textContent = st.session_expires - Date.now() / 1000 > 86400
     ? `保持到 ${new Date(st.session_expires * 1000).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" })}` : "关掉浏览器要重新登录";
   if (st.needs_setup || !st.logged_in) {
+    if ($("page-search").open) $("page-search").close();
     authMode = st.needs_setup ? "setup" : "login";
     clearInterval(page.timer); page.name = ""; applyBrand();
     clearInterval(onlineTimer); onlineTimer = null;
@@ -1500,7 +1541,7 @@ function secIcon(el, icon, ai) {
 }
 // 侧栏按用途分组（组内的顺序还是在「界面」里拖）
 const NAV_GROUPS = [["概览", ["status", "devices", "how"]], ["家人", ["kids", "album"]], ["模型", ["llm", "calls", "agents", "memory", "cost"]],
-  ["语音", ["asr", "tts", "commands"]], ["服务", ["services", "media", "intent"]], ["系统", ["update"]]];
+  ["语音", ["asr", "tts", "commands"]], ["服务", ["services", "media", "intent"]], ["系统", ["update", "backup"]]];
 const navGroup = (p) => { const i = NAV_GROUPS.findIndex((g) => g[1].includes(p)); return i < 0 ? NAV_GROUPS.length : i; };
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
@@ -5147,6 +5188,77 @@ document.querySelectorAll("#nav button[data-page] .ico").forEach((el) => {
   const d = NAV_ICONS[el.parentElement.dataset.page];
   if (d) el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 });
+// 搜索只使用页面名和预设关键词，不读取配置、设备名或聊天内容。
+(() => {
+  const hints = {
+    status: "在线设备、心跳、最近事件、OTA 地址", devices: "设备配置、音色、人设、健康、截图",
+    kids: "儿童模式、时间限制、学习记录", album: "照片、待机页、NAS 文件夹", how: "语音流程、耗时、提示词",
+    llm: "LLM、API Key、看图、Ollama", calls: "模型别名、呼名", agents: "Claude Code、DSH、Grok Bot、Dify",
+    memory: "聊天记录、对话总结", cost: "账单、Token、价格、额度", asr: "ASR、转文字、热词",
+    tts: "TTS、音色、声音复刻", intent: "插件、工具调用", commands: "快捷指令、自定义口令",
+    services: "天气、新闻、Home Assistant、机柜", media: "音乐、视频、Jellyfin、QQ 音乐",
+    update: "版本、升级、更新来源", backup: "恢复、下载、WebDAV、换机",
+  };
+  const dialog = $("page-search"), input = $("ps-query"), list = $("ps-list"), trigger = $("find-page");
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
+  trigger.querySelector("kbd").textContent = shortcut;
+  trigger.title = "搜索页面 (" + shortcut + ")";
+  let matches = [], active = 0;
+  function select(i) {
+    input.removeAttribute("aria-activedescendant");
+    if (!matches.length) return;
+    active = (i + matches.length) % matches.length;
+    for (const el of list.children) el.setAttribute("aria-selected", String(el === list.children[active]));
+    const option = list.children[active];
+    input.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
+  }
+  const norm = (s) => s.normalize("NFKC").toLowerCase().replace(/[\s-]/g, "");
+  function search() {
+    const q = norm(input.value);
+    matches = [...$("nav").querySelectorAll("button[data-page]:not([hidden])")].filter((b) => {
+      const k = b.dataset.page;
+      return [PAGE_TITLES[k], k, hints[k] || "", NAV_GROUPS[navGroup(k)]?.[0] || ""].some((x) => norm(x).includes(q));
+    });
+    if (q) matches.sort((a, b) => Number(norm(PAGE_TITLES[b.dataset.page]).includes(q)) - Number(norm(PAGE_TITLES[a.dataset.page]).includes(q)));
+    list.innerHTML = matches.map((b, i) => {
+      const k = b.dataset.page, group = NAV_GROUPS[navGroup(k)]?.[0] || "";
+      return `<div role="option" id="ps-${i}" data-index="${i}">${b.querySelector(".ico").outerHTML}<div><b>${esc(PAGE_TITLES[k])}</b><small>${esc(hints[k] || "")}</small></div>
+        <small class="ps-group">${k === page.name ? "当前页" : esc(group)}</small></div>`;
+    }).join("") || '<p class="muted">没有匹配的页面，试试「音色」或「备份」</p>';
+    list.scrollTop = 0;
+    select(0);
+  }
+  function choose(i) {
+    const b = matches[i];
+    if (!b || b.hidden) return;
+    dialog.close();
+    b.click();  // 保留原有的未保存确认、抽屉关闭和路由逻辑
+  }
+  trigger.onclick = () => {
+    if (dialog.open || $("app").classList.contains("hidden") || drawerOpen() || document.querySelector(".ddlg, .pd-pop")) return;
+    input.value = "";
+    dialog.showModal();
+    search();
+    input.focus();
+  };
+  $("ps-close").onclick = () => dialog.close();
+  dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+  list.onclick = (e) => { const hit = e.target.closest("[data-index]"); if (hit) choose(+hit.dataset.index); };
+  input.oninput = search;
+  input.onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); select(active + (e.key === "ArrowDown" ? 1 : -1)); }
+    if (e.key === "Enter") { e.preventDefault(); choose(active); }
+    if (e.key === "Escape") { e.preventDefault(); dialog.close(); }
+  };
+  document.addEventListener("keydown", (e) => {
+    if (!e.isComposing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !$("app").classList.contains("hidden")) {
+      e.preventDefault(); trigger.click();
+    }
+  });
+})();
+
 $("side-col").onclick = () => saveUi({ side: ui.side === "rail" ? "full" : "rail" });
 (() => {
   const h = $("side-resize");

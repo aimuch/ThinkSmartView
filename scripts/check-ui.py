@@ -1,0 +1,160 @@
+"""设备和后台的离线 UI 回归。开发机安装 Playwright 后运行 python scripts/check-ui.py。"""
+import argparse
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / 'client/web'
+ADMIN = ROOT / 'server/main/xiaozhi-server/core/admin/static/index.html'
+ORIGIN = 'http://offline.test'
+
+
+def respond(route):
+    path = urlsplit(route.request.url).path
+    if path == '/':
+        return route.fulfill(path=WEB / 'v2/index.html')
+    if path == '/admin':
+        return route.fulfill(path=ADMIN)
+    if path.startswith('/static/'):
+        file = (WEB / path[8:]).resolve()
+        if file.is_relative_to(WEB) and file.is_file():
+            return route.fulfill(path=file)
+    # 所有请求都在这里终止，不连接真实设备或网关。
+    return route.fulfill(json={
+        '/admin/api/state': {'logged_in': True},
+        '/admin/api/status': {'checks': [], 'addresses': {'ip': 'localhost', 'ota': '/ota', 'admin': '/admin'}},
+        '/admin/api/devices': {'devices': [], 'seen': []},
+        '/admin/api/memory': {'settings': {'enabled': False}, 'devices': []},
+    }.get(path, {}))
+
+
+def capture(page, name, folder):
+    if folder:
+        folder.mkdir(exist_ok=True, parents=True)
+        page.screenshot(path=folder / (name + '.png'))
+
+
+def device(page, folder):
+    page.goto(ORIGIN + '/?demo=idle&still')
+    page.wait_for_selector('body:not(.booting)')
+    page.add_script_tag(path=ROOT / 'system/kiosk/keyboard.js')
+    page.add_script_tag(path=ROOT / 'system/kiosk/tapguard.js')
+    page.tap('#nextAlarms button')
+    page.wait_for_selector('#settings.on [data-pane="alarms"].on')
+    page.tap('#setQuery')
+    page.wait_for_selector('html.tskb-open')
+    page.fill('#setQuery', 'Wi-Fi')
+    page.tap('#setMatches button')
+    page.wait_for_selector('[data-pane="net"] .set-found')
+    page.tap('#setQuery')
+    page.fill('#setQuery', '没有这样的功能')
+    assert page.locator('#setMatches button').count() == 0
+    page.fill('#setQuery', '声音')
+    assert '设备音量' in page.locator('#setMatches').inner_text()
+    assert '屏幕亮度' not in page.locator('#setMatches').inner_text()
+    capture(page, 'settings', folder)
+    page.tap('#setCancel')
+    page.tap('[data-jump="quietCard"]')
+    page.wait_for_selector('#quietCard.set-found')
+    page.tap('#settingsClose')
+    page.evaluate("""() => {
+        ui.looks = {layout:'dashboard', dash_cards:['wx','brief','dev','todo','alarm','scene','media','nums'].map(id=>({id,on:true}))};
+        ui.today = {weather:{temp:14,icon:'⛅',text:'多云',place:'上海',air:'良',today:{max:18,min:9,rain:30}}};
+        ui.lists = {lists:{购物清单:[{text:'牛奶'},{text:'全麦面包'},{text:'鸡蛋',done:true}],生活:[{text:'给绿萝浇水'}]}};
+        ui.media = {playing:{kind:'music', name:'午后小调', artist:'钢琴曲', mode:'loop', index:1, count:8, at:10,
+            duration:240, since:Date.now()/1000}};
+        ui.broadcast = {items:[{time:'07:30',on:true,days:'workdays',text:'07:30 工作日：天气、闹钟和提醒'}]};
+        ui.tasks = {tasks:[{days:'once',time:'18:30',prompt:'提醒我取快递'}]};
+        ui.status.sleep = {enabled:true,start:'22:00',end:'07:00'};
+        ui.alarms.items.find(v=>v.kind==='alarm').label = '散步';
+        dashRender();
+    }""")
+    capture(page, 'home', folder)
+    assert page.evaluate("""() => {
+        const el = $('dMedia').querySelector('[data-mact]');
+        ui.media.playing.since -= 5;
+        dashRender();
+        return el && el.isConnected;
+    }""")
+    page.tap('#dAlarm [data-missed]')
+    page.wait_for_selector('#missedSettings.set-found')
+    page.tap('#ackMissed')
+    page.wait_for_selector('#missedSettings', state='hidden')
+    page.tap('#settingsClose')
+    page.tap('[data-brief="plan"]')
+    page.wait_for_selector('#dCal [data-day]')
+    capture(page, 'plan', folder)
+    assert page.evaluate("""() => {
+        const el = $('dTimers').querySelector('[data-timer]'), other = $('dMedia').firstElementChild;
+        $('dTimers').querySelector('[data-left]').textContent = '0:00';
+        tickAlarms();
+        $('dCal').querySelector('[data-day]:not(:disabled)').click();
+        return el.isConnected && other.isConnected && $('dTimers').querySelector('[data-left]').textContent !== '0:00';
+    }""")
+    page.tap('#dCal [data-month="1"]')
+    page.wait_for_selector('#dCal [data-month="0"]')
+    page.tap('#dNext [data-month="0"]')
+    page.tap('#dNext [data-schedule]')
+    page.wait_for_selector('#settings.on [data-pane="alarms"].on')
+    page.tap('#settingsClose')
+    page.set_viewport_size({'width': 800, 'height': 1280})
+    page.evaluate("document.body.dataset.theme='lavender'")
+    page.wait_for_selector('#dNext .dc-h')
+    assert page.evaluate("$('dCal').scrollWidth <= $('dCal').clientWidth")
+    capture(page, 'portrait', folder)
+    page.goto(ORIGIN + '/?demo=idle&upd=both&still')
+    page.wait_for_selector('#settings.on .set-pane.on[data-pane="system"]')
+
+
+def admin(page, folder):
+    page.goto(ORIGIN + '/admin')
+    page.wait_for_selector('#devices')
+    page.keyboard.press('Control+k')
+    page.fill('#ps-query', '音色')
+    assert page.locator('#ps-list [role=option]').count() == 2
+    page.keyboard.press('ArrowDown')
+    assert page.locator('#ps-list [aria-selected=true] b').inner_text() == '语音合成'
+    page.keyboard.press('Escape')
+    page.evaluate("saveUi({hidden:['backup']})")
+    page.click('#find-page')
+    page.fill('#ps-query', '备份')
+    assert page.locator('#ps-list [role=option]').count() == 0
+    page.fill('#ps-query', '')
+    capture(page, 'admin', folder)
+    page.fill('#ps-query', '聊天记录')
+    page.evaluate('page.dirty = () => true')
+    page.once('dialog', lambda event: event.dismiss())
+    page.keyboard.press('Enter')
+    assert page.evaluate('page.name') == 'status'
+    page.evaluate('page.dirty = null')
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.evaluate("saveUi({theme:'dark'})")
+    page.tap('#find-page')
+    page.fill('#ps-query', '聊天记录')
+    page.tap('#ps-list [role=option]')
+    page.wait_for_url('**/admin#memory')
+    page.wait_for_selector('#mem-list')
+    assert page.locator('#page .banner.err').count() == 0
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--engine', choices=['chromium', 'webkit'], default='chromium')
+    parser.add_argument('--executable')
+    parser.add_argument('--screenshots', type=Path)
+    args = parser.parse_args()
+    with sync_playwright() as pw:
+        browser = getattr(pw, args.engine).launch(executable_path=args.executable)
+        for scenario in (device, admin):
+            page = browser.new_page(viewport={'width': 1280, 'height': 800}, has_touch=True, timezone_id='Asia/Shanghai')
+            page.set_default_timeout(5000)
+            errors = []
+            page.on('pageerror', lambda err: errors.append(str(err)))
+            page.route('**/*', respond)
+            scenario(page, args.screenshots)
+            assert not errors, errors
+            page.close()
+            print(args.engine, scenario.__name__, 'OK')
+        browser.close()

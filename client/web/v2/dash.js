@@ -4,21 +4,28 @@
 // 自动切到「对话」，说完 8 秒回到原来那一页。
 (() => {
 // tab：现在看的页，页面打开时是「外观」里选的默认页（looks.dash_default），之后点哪页是哪页
-const D = { tab: null, talk: false, idleAt: 0, room: '全屋', cost: null, costAt: 0, sig: {}, day: null, placed: '' };
+const D = { tab: null, talk: false, idleAt: 0, room: '全屋', cost: null, costAt: 0, sig: {}, month: 0, day: null, placed: '' };
 const portrait = () => innerHeight > innerWidth;
 
 const on = () => !!(ui.looks && ui.looks.layout === 'dashboard');
 const mi = () => (window.miApi && window.miApi.view()) || null;
 const n0 = v => (v === null || v === undefined ? '?' : Math.round(v));
-const set = (id, html) => { if (D.sig[id] !== html) { D.sig[id] = html; $(id).innerHTML = html; } };
-const head = (ic, title, small = '') => `<div class="dc-h"><span class="dc-ic">${ic}</span><b>${title}</b>${small ? `<small>${small}</small>` : ''}</div>`;
+function set(id, html) {
+  if (D.sig[id] === html) return;
+  D.sig[id] = html;
+  const box = $(id);
+  box.innerHTML = html;
+  if (id === 'dTimers' || id === 'dAlarm') updateCountdowns(box);
+  if (id === 'dMedia') muTick();
+}
+const head = (ic, title, small = '') => `<div class="dc-h"><span class="dc-ic">${ic}</span><b>${title}</b>${small ? `<small>${esc(small)}</small>` : ''}</div>`;
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
 
 function setTab(t) {
   D.tab = t;
   apply();
   // 先把页签和那一页换过来画出去，内容（没变的不动）下一帧再补：点下去到看见换页少 50 多毫秒
-  requestAnimationFrame(() => setTimeout(() => { if (D.tab === t) render(); }, 0));
+  requestAnimationFrame(() => setTimeout(() => { if (D.tab === t) { render(); loadCost(); } }, 0));
 }
 function apply() {
   const dash = on();
@@ -28,7 +35,13 @@ function apply() {
   const want = dash ? shown : '';
   // 值没变也重设，body 上挂着的样式就全部重算、整屏重画（每 2 秒一次，这台机器上是 CPU 画的）：变了才写
   if (document.body.dataset.dash !== want) document.body.dataset.dash = want;
-  document.querySelectorAll('#dashTabs [data-dt]').forEach(b => b.classList.toggle('on', b.dataset.dt === shown));
+  document.querySelectorAll('#dashTabs [data-dt]').forEach(b => {
+    const selected = b.dataset.dt === shown;
+    if (selected !== b.classList.contains('on')) {
+      b.classList.toggle('on', selected);
+      if (selected) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    }
+  });
   document.querySelectorAll('.dash-pane').forEach(p => p.classList.toggle('on', p.dataset.dp === shown));
   if (window.miApi) window.miApi.visible(dash && shown === 'smart' && !document.hidden);
 }
@@ -56,40 +69,46 @@ function todoItems(max) {
   return out.slice(0, max);
 }
 function todo() {
+  if (!ui.lists?.lists) return head('✓', '待办') + '<div class="dm">等待清单同步</div>';
   const items = todoItems(3);
-  return head('✓', '待办', ui.lists ? Object.keys(ui.lists.lists).join(' · ') : '') +
+  return head('✓', '待办', Object.keys(ui.lists.lists).join(' · ')) +
     (items.length ? items.map(x => `<button class="d-todo" data-check="${esc(x.list)}" data-text="${esc(x.text)}"><i></i>${esc(x.text)}</button>`).join('')
-      : '<div class="dm">清单是空的。说「把牛奶加到购物清单」</div>');
+      : '<div class="dm">没有待办。说「把牛奶加到购物清单」</div>');
 }
 function alarmRows(max) {
   const a = ui.alarms;
   return a && a.items ? a.items.slice(0, max).map(v =>
-    `<div class="d-ev"><b>${v.kind === 'timer' ? '倒计时' : dayText(v.at) + ' ' + hhmm(v.at)}</b>${esc(v.label || ({ alarm: '闹钟', reminder: '提醒', timer: '', broadcast: '天气播报' }[v.kind] || ''))}</div>`).join('') : '';
+    `<div class="d-ev"><b>${v.kind === 'timer' ? `<span data-left="${v.at}"></span>` : dayText(v.at) + ' ' + hhmm(v.at)}</b>${esc(v.label || ({ alarm: '闹钟', reminder: '提醒', timer: '倒计时', broadcast: '天气播报' }[v.kind] || ''))}</div>`).join('') : '';
 }
 function alarms() {
   const rows = alarmRows(4);
   // 倒数日、今天的药（工具箱；点一下打开那一页）
   const days = (window.daysInfo ? window.daysInfo() : []).map(x => `<div class="d-tl${x.hot ? ' hot' : ''}" data-days="${x.k}"><b>${esc(x.short)}</b><span>${x.icon} ${esc(x.label)}</span><i>${x.k === 'cd' ? '倒数日' : '吃药'}</i></div>`).join('');
-  return head('⏰', '闹钟和提醒') + (rows || days ? (rows || '') + days : '<div class="dm">没有闹钟。说「明早 7 点叫我」</div>');
+  const count = ui.alarms.missed?.length;
+  const missed = count ? `<button class="d-missed" data-missed>错过 ${count} 条 ›</button>` : '';
+  return `<div class="dc-h"><span class="dc-ic">⏰</span><b>闹钟和提醒</b>${missed}</div>` + (rows || days ? (rows || '') + days : '<div class="dm">没有闹钟。说「明早 7 点叫我」</div>');
 }
 function brief() {
-  const h = new Date().getHours();
-  const hi = h < 5 ? '夜深了' : h < 9 ? '早上好' : h < 12 ? '上午好' : h < 14 ? '中午好' : h < 18 ? '下午好' : h < 23 ? '晚上好' : '夜深了';
-  const w = ui.today && ui.today.weather, t = w && w.today || {};
-  const said = [];
-  if (w) said.push(`今天${esc(w.text || '')} ${n0(t.min)}~${n0(t.max)}°${t.rain >= 50 ? '，可能下雨，出门带伞' : ''}。`);
-  const next = ui.alarms && ui.alarms.items.find(v => v.kind !== 'timer');
-  if (next) said.push(`${dayText(next.at)} ${hhmm(next.at)} ${esc(next.label || (next.kind === 'alarm' ? '有闹钟' : '有提醒'))}；`);
-  for (const x of (window.daysInfo ? window.daysInfo() : [])) said.push(esc(x.say) + '；');
-  const todos = todoItems(99).length;
-  said.push(todos ? `清单里还有 ${todos} 样。` : '清单都办完了。');
-  const tip = !w ? '问我「明天下雨吗」' : t.rain >= 50 ? '下雨概率高，带把伞' : (t.max - t.min >= 8) ? `早晚温差 ${n0(t.max - t.min)}°，加件外套`
-    : w.air && /差|污染/.test(w.air) ? '空气不太好，少开窗' : '天气不错，适合出去走走';
-  const today = (ui.alarms && ui.alarms.items || []).filter(v => v.kind !== 'timer' && new Date(v.at * 1000).toDateString() === new Date().toDateString());
-  return `<div class="db-top"><span class="d-orb big"><img alt=""${window.dashAvSrc && window.dashAvSrc(false) ? ` src="${esc(window.dashAvSrc(false))}"` : ''}></span><div><div class="db-hi">${hi}！</div><div class="dm db-say">${said.join('')}</div></div></div>` +
-    `<div class="db-boxes"><div><b>今天要做</b><span class="dm">${today.length ? today.slice(0, 2).map(v => `· ${hhmm(v.at)} ${esc(v.label || '')}`).join('<br>') : '· 没有提醒'}</span></div>` +
-    `<div><b>生活建议</b><span class="dm">${tip}</span></div>` +
-    `<div><b>清单</b><span class="dm">${todos ? todoItems(2).map(x => '· ' + esc(x.text)).join('<br>') : '· 都办完了'}</span></div></div>`;
+  const w = ui.today?.weather, t = w?.today || {};
+  const lists = ui.lists?.lists, all = lists ? Object.values(lists).flat() : [];
+  const done = all.filter(x => x.done).length, remaining = all.length - done;
+  const now = new Date(), data = agenda(now);
+  const today = data.byDay.get(data.start) || [], next = data.items[0];
+  const when = next ? dayText(+next.at / 1000) + ' ' + hhmm(+next.at / 1000) : '';
+  const summary = (window.daysInfo ? window.daysInfo() : []).map(x => x.say).join(' · ');
+  const tip = !w ? '查看天气' : w.stale_min ? staleText(w.stale_min) : t.rain >= 50 ? '出门带伞'
+    : /差|污染/.test(w.air) ? '少开窗' : t.max - t.min >= 8 ? '早晚添衣' : w.text || '天气预报';
+  const avatar = window.dashAvSrc && window.dashAvSrc(false);
+  const tile = (action, title, value, note, progress = '') =>
+    `<button data-brief="${action}"><small>${title}<i aria-hidden="true">›</i></small><b>${esc(value)}</b><span>${esc(note)}</span>${progress}</button>`;
+  return `<div class="db-top"><span class="d-orb big"><img alt=""${avatar ? ` src="${esc(avatar)}"` : ''}></span><div><div class="db-hi">${esc($('greet').textContent)}！</div>` +
+    `<div class="dm db-say">${esc(summary || (next ? '下一项 · ' + when + ' ' + next.title : '接下来没有安排'))}</div></div></div>` +
+    '<div class="db-boxes">' +
+    tile('plan', '我的日程', today.length ? '今天 ' + today.length + ' 项' : '查看安排', today.length ? '下一项 ' + hhmm(+next.at / 1000) : '闹钟 · 播报') +
+    tile('weather', '天气', tip, w && t.min != null && t.max != null ? n0(t.min) + '° 至 ' + n0(t.max) + '°' : '逐小时预报') +
+    tile('lists', '清单', !lists ? '等待同步' : remaining ? remaining + ' 项待办' : all.length ? '都办完了' : '还没有待办',
+      all.length ? '已完成 ' + done + ' / ' + all.length : '查看清单',
+      all.length ? `<div class="d-bar"><i style="transform:scaleX(${done / all.length})"></i></div>` : '') + '</div>';
 }
 function devTile(c) {
   const api = window.miApi, s = c.state || {};
@@ -124,9 +143,9 @@ function media() {
   const m = ui.media || {}, now = m.playing, mu = window.musicApi;
   if (now && now.kind === 'music' && mu) {          // 音乐（设计画布第 58 块）：封面、歌名、进度、按钮、下一首
     const [ic, modeName] = mu.modes[now.mode] || mu.modes.loop;
-    return head('▶', '媒体', esc(now.list ? `${now.list} · ${now.index}/${now.count}` : `${now.index}/${now.count}`)) +
+    return head('▶', '媒体', now.list ? `${now.list} · ${now.index}/${now.count}` : `${now.index}/${now.count}`) +
       `<div class="dm-row">${mu.cover(now, 'dm-cover')}<div class="dm-tx"><b>${esc(now.name)}</b><div class="dm">${esc([now.artist, now.album].filter(Boolean).join(' · ')) || (now.paused ? '暂停了' : '正在放')}</div></div></div>` +
-      mu.progress(now) +
+      mu.progress(now, true) +
       `<div class="dm-ctl"><button data-mact="mode" aria-label="${modeName}" title="${modeName}">${ic}</button><button data-mact="prev" aria-label="上一首">⏮</button>` +
       `<button class="pp" data-mact="toggle" aria-label="${now.paused ? '继续' : '暂停'}">${now.paused ? '▶' : '❚❚'}</button><button data-mact="next" aria-label="下一首">⏭</button><button data-mact="stop" aria-label="停">■</button></div>` +
       (now.next ? `<div class="dm dm-next">下一${now.media === 'video' ? '集' : '首'} <b>${esc(now.next.name)}</b></div>` : '');
@@ -140,6 +159,7 @@ function media() {
   const secs = ((m.music || {}).ready && (m.music.sections || [])) || [];
   const chips = secs.length ? secs.slice(0, 8).map(x => `<button data-msec="${esc(x.id)}" class="${x.kid ? 'kid' : ''}">${esc(x.name)}${x.lesson ? `<small>${x.lesson}</small>` : ''}</button>`).join('')
     : (m.stations || []).slice(0, 3).map(s => `<button data-media="${esc(s.id)}">${esc(s.name)}</button>`).join('');
+  if (!chips) return head('▶', '媒体') + '<button class="dp-link" data-media-settings>选择音乐、电台或助眠声 ›</button>';
   return head('▶', '媒体', secs.length ? '黄边是儿童区' : '') + `<div class="d-chips dm-secs">${chips}</div>`;
 }
 function nums() {
@@ -150,7 +170,13 @@ function nums() {
   if (D.cost !== null) cells.push(`<div><b>${esc(D.cost)}</b><span class="dm ai-ink">大模型费用</span></div>`);
   if (k && k.enabled) cells.push(`<div><b>${k.used_minutes}<small> 分</small></b><span class="dm">孩子聊了</span></div>`);
   if (plugs.length) cells.push(`<div><b>${Math.round(watts)}<small> W</small></b><span class="dm">插座正在用电</span></div>`);
-  return head('◷', '今天') + (cells.length ? `<div class="d-nums">${cells.join('')}</div>` : '<div class="dm">还没有数字</div>');
+  const lists = ui.lists?.lists;
+  if (lists && !cells.length) {
+    const tasks = Object.values(lists).flat();
+    if (tasks.length) cells.push(`<div><b>${tasks.filter(x => x.done).length}</b><span class="dm">已完成</span></div>`,
+      `<div><b>${tasks.filter(x => !x.done).length}</b><span class="dm">待办</span></div>`);
+  }
+  return head('◷', '今天') + (cells.length ? `<div class="d-nums">${cells.join('')}</div>` : '<div class="dm">有用量后，这里会显示模型费用和设备统计。</div>');
 }
 
 /* ---- 首页的卡片：按「外观」里的顺序和开关摆（looks.dash_cards，设计画布第 36 块） ----
@@ -177,8 +203,8 @@ function shownCards() {
   const ids = list.filter(c => c.on && CARDS[c.id]).map(c => c.id);
   return ids.includes('dev') && devShowsLights() ? ids.filter(k => k !== 'lights') : ids;
 }
-function placeHome() {
-  const ids = shownCards(), key = ids.join(',') + (portrait() ? '|p' : '|l');
+function placeHome(ids) {
+  const key = ids.join(',') + (portrait() ? '|p' : '|l');
   if (key === D.placed) return;
   D.placed = key;
   const L = $('dhL'), M = $('dhM'), R = $('dhR');
@@ -204,8 +230,8 @@ function placeHome() {
   $('dash').querySelector('[data-dp="home"]').dataset.cols = String(cols.filter(c => c.length).length);
 }
 function home() {
-  placeHome();
   const shown = shownCards();
+  placeHome(shown);
   for (const k of shown) set(CARDS[k][0], CARDS[k][1]());
   document.body.classList.toggle('dash-media', shown.includes('media'));   // 首页有「音乐和电台」卡片：顶上的播放条就不用了
 }
@@ -269,68 +295,83 @@ $('dRz').addEventListener('pointerdown', e => {
 roomWidth();
 
 /* ---- 日程：月历、接下来（闹钟、提醒、天气播报、定时任务、作息排成一条时间线）、快捷倒计时、清单、留言 ---- */
-const sameDay = (a, b) => a.toDateString() === b.toDateString();
-const onDay = (days, d) => Array.isArray(days) ? days.includes(d.getDay() || 7) : days === 'workdays' ? d.getDay() >= 1 && d.getDay() <= 5 : days === 'weekend' ? (d.getDay() === 0 || d.getDay() === 6) : true;
-const bcLabel = hm => { const h = Number(String(hm).slice(0, 2)); return h < 12 ? '早安播报' : h >= 17 ? '晚间播报' : '定时播报'; };
-function agenda() {
-  // {at: Date, title, sub, kind}：真的闹钟提醒，加上今天和明天按点会发生的事
-  const out = [], now = new Date();
-  for (const v of (ui.alarms && ui.alarms.items) || []) {
-    if (v.kind === 'timer') continue;
-    out.push({ at: new Date(v.at * 1000), title: v.label || (v.kind === 'alarm' ? '闹钟' : v.kind === 'broadcast' ? '定时播报' : '提醒'),
-      sub: v.repeat || '', kind: { alarm: '闹钟', reminder: '提醒', broadcast: '播报' }[v.kind] || '提醒' });
+// 月历只在进入日程、数据变化、跨分钟时重新推算。选日期只读索引。
+let projection;
+function agenda(now) {
+  const keys = [Math.floor(+now / 60000), ui.alarms.items, ui.broadcast, ui.tasks, ui.today,
+    ui.status?.sleep?.enabled, ui.status?.sleep?.start, ui.status?.sleep?.end, ui.kids?.enabled, ui.kids?.bedtime];
+  if (!projection || keys.some((k, i) => k !== projection.keys[i])) {
+    const data = buildAgenda(ui, now);
+    if (D.day && (D.day < data.start || D.day >= data.end)) D.day = null;
+    if (projection && new Date(projection.data.start).getMonth() !== now.getMonth() && !D.day) D.month = 0;
+    projection = { keys, data };
   }
-  const at = (d, hm) => { const [h, m] = String(hm).split(':').map(Number); const x = new Date(d); x.setHours(h, m || 0, 0, 0); return x; };
-  for (let i = 0; i < 2; i++) {
-    const d = new Date(now); d.setDate(d.getDate() + i);
-    const add = (hm, title, sub, kind) => { const t = at(d, hm); if (t > now) out.push({ at: t, title, sub, kind }); };
-    const b = ui.broadcast;
-    // 定时播报（设计画布第 82 块）：每条自己的时间、哪几天、播什么
-    for (const it of (b && b.items) || []) if (it.on && onDay(it.days, d)) add(it.time, bcLabel(it.time), it.text.replace(/^\S+\s/, ''), '播报');
-    for (const t of (ui.tasks && ui.tasks.tasks) || []) if (onDay(t.days, d)) add(t.time, t.prompt, DAYS_TEXT[t.days] || '', '定时任务');
-    const sl = ui.status && ui.status.sleep;
-    if (sl && sl.enabled) add(sl.start, '睡眠时段开始', `到 ${sl.end}`, '作息');
-    const k = ui.kids;
-    if (k && k.enabled && k.bedtime) add(k.bedtime, '孩子该睡觉了', '儿童模式', '作息');
-  }
-  return out.sort((a, b) => a.at - b.at);
+  return projection.data;
 }
-function untilText(t) {
-  const m = Math.round((t - Date.now()) / 60000);
-  return m < 1 ? '马上' : m < 60 ? `还有 ${m} 分钟` : m < 24 * 60 ? `还有 ${Math.floor(m / 60)} 小时${m % 60 >= 30 ? '半' : ''}` : '';
-}
-function plan() {
-  const now = new Date(), items = agenda(), lunar = ui.today && ui.today.lunar;
-  // 月历：周一开头，今天高亮，有事的日子带点，点一天只看那天
-  const first = new Date(now.getFullYear(), now.getMonth(), 1), start = new Date(first);
+function calendar(now, data) {
+  if (D.day) D.month = new Date(D.day).getMonth() === now.getMonth() ? 0 : 1;
+  const first = new Date(now.getFullYear(), now.getMonth() + D.month, 1);
+  const start = new Date(first);
   start.setDate(1 - ((first.getDay() + 6) % 7));
-  const has = new Set(items.map(x => x.at.toDateString()));
+  const month = first.getMonth() + 1;
   let cells = '';
   for (let i = 0; i < 42; i++) {
     const d = new Date(start); d.setDate(start.getDate() + i);
-    if (i >= 35 && d.getMonth() !== now.getMonth()) break;
-    // 国家放假安排：放假的日子角上「休」，调休上班的「班」（客户端 cn_workday 给的这个月和下个月）
-    const hm = ((ui.today && ui.today.holidays) || {})[`${d.getFullYear()}-${pad(d.getMonth() + 1)}`], hd = hm && hm[String(d.getDate())];
-    cells += `<button class="${d.getMonth() !== now.getMonth() ? 'o ' : ''}${sameDay(d, now) ? 't ' : ''}${has.has(d.toDateString()) ? 'e ' : ''}${hd ? (hd.off ? 'hol ' : 'wk ') : ''}${D.day === d.toDateString() ? 'sel' : ''}" data-day="${d.toDateString()}"${hd ? ` title="${esc(hd.name)}${hd.off ? '' : '调休上班'}"` : ''}>${d.getDate()}${hd ? `<i class="dc-tag">${hd.off ? '休' : '班'}</i>` : ''}</button>`;
+    const key = +d, day = d.getDate(), other = d.getMonth() !== first.getMonth();
+    if (i >= 35 && other) break;
+    const hd = data.holiday(d), count = data.byDay.get(key)?.length || 0;
+    const tag = hd ? (hd.off ? '休' : '班') : '';
+    const label = (d.getMonth() + 1) + '月' + day + '日' + (hd ? ' ' + hd.name + tag : '') + (count ? ' ' + count + ' 项安排' : '');
+    const cls = [other && 'o', key === data.start && 't', count && 'e', hd && (hd.off ? 'hol' : 'wk')].filter(Boolean).join(' ');
+    cells += `<button class="${cls}" data-day="${key}" aria-pressed="${D.day === key}" aria-label="${esc(label)}"${key < data.start || d >= data.end ? ' disabled' : ''}>${day}${hd ? `<i class="dc-tag">${tag}</i>` : ''}</button>`;
   }
-  set('dCal', `<div class="dc-h"><b>${now.getFullYear()} 年 ${now.getMonth() + 1} 月</b><small>${lunar && lunar.text ? '农历' + esc(lunar.text) : ''}</small></div>` +
+  const lunar = ui.today?.lunar?.text;
+  set('dCal', `<div class="dc-h"><b>${first.getFullYear()} 年 ${month} 月</b><button class="dp-link" data-month="${1 - D.month}">${D.month ? '‹ 本月' : '下月 ›'}</button></div>` +
     `<div class="d-cal">${['一', '二', '三', '四', '五', '六', '日'].map(w => `<span>${w}</span>`).join('')}${cells}</div>` +
-    `<div class="dm">${D.day ? '只看这一天，再点一下看全部' : '带点的那天有安排，点一天只看那天'}</div>`);
-  // 快捷倒计时
-  const timers = ((ui.alarms && ui.alarms.items) || []).filter(v => v.kind === 'timer');
-  set('dTimers', head('◷', '快捷倒计时', '点一下就开始') + `<div class="d-quick">${[3, 5, 10, 15, 30, 60].map(n => `<button data-timer="${n}">${n} 分</button>`).join('')}</div>` +
-    timers.map(v => `<div class="d-tl"><b data-left="${v.at}">${left(v.at)}</b><span>${esc(v.label || '倒计时')}</span><i>${hhmm(v.at)} 响</i></div>`).join(''));
-  // 接下来
-  const list = D.day ? items.filter(x => x.at.toDateString() === D.day) : items.slice(0, 12);
-  let html = head('⏰', '接下来', '说一句就加：「明早 7 点叫我」'), last = '';
+    `<div class="dm dp-legend"><span>有安排</span>${lunar ? '今天农历' + esc(lunar) : '点日期筛选'}</div>`);
+}
+function timeline(now, data) {
+  const day = D.day && new Date(D.day);
+  const monthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const upcoming = D.month && !day ? data.items.filter(x => x.at >= monthStart && x.at < data.end) : data.items;
+  const list = day ? data.byDay.get(D.day) || [] : upcoming.slice(0, 12);
+  const title = day ? `${day.getMonth() + 1}月${day.getDate()}日 周${WD[day.getDay()]}` : D.month ? '下月安排' : '接下来';
+  const hd = day && data.holiday(day);
+  const sub = hd ? esc(hd.name) + (hd.off ? '放假' : '调休上班') : '';
+  let html = `<div class="dc-h"><b>${title}</b><small>${sub}${sub ? ' · ' : ''}${!day && upcoming.length > 12 ? '前 ' : ''}${list.length} 项</small>` +
+    (day || D.month ? '<button class="dp-link" data-month="0">看全部</button>' : '<button class="dp-link" data-schedule>管理闹钟</button>') + '</div>';
+  if (!ui.alarms.synced) html += '<div class="d-warn">设备时间未同步，闹钟已暂停</div>';
+  let last;
   for (const x of list) {
     const key = x.at.toDateString();
-    if (key !== last) { last = key; html += `<div class="d-dayh">${dayText(x.at / 1000)} · ${x.at.getMonth() + 1}月${x.at.getDate()}日 周${WD[x.at.getDay()]}</div>`; }
-    html += `<div class="d-tl"><b>${pad(x.at.getHours())}:${pad(x.at.getMinutes())}</b><span>${esc(x.title)}</span><em>${esc([x.sub, untilText(x.at)].filter(Boolean).join(' · '))}</em><i>${x.kind}</i></div>`;
+    if (!day && key !== last) {
+      last = key;
+      const relative = dayText(x.at / 1000);
+      html += `<div class="d-dayh">${relative.length === 2 ? relative + ' · ' : ''}${x.at.getMonth() + 1}月${x.at.getDate()}日 周${WD[x.at.getDay()]}</div>`;
+    }
+    const mins = Math.ceil((x.at - now) / 60000);
+    const until = mins > 0 && mins < 60 ? '还有 ' + mins + ' 分钟' : '';
+    const desc = [until, x.sub].filter(Boolean).join(' · ');
+    html += `<div class="dp-event"><time>${hhmm(x.at / 1000)}</time><div><b>${esc(x.title)}</b>` +
+      (desc ? `<small>${esc(desc)}</small>` : '') + `</div><span>${esc(x.kind)}</span></div>`;
   }
-  if (!list.length) html += `<div class="d-blank"><b>${D.day ? '这一天没有安排' : '接下来没有安排'}</b><span class="dm">可以说「明早 7 点叫我」「10 分钟后提醒我晾衣服」「每天早上七点半播报天气」</span>` +
-    '<div class="d-chips"><button data-ask="明早七点叫我">明早 7 点叫我</button><button data-ask="每天早上七点半播报天气">每天 7:30 播天气</button><button data-ask="我有哪些闹钟">我有哪些闹钟</button></div></div>';
+  if (!list.length) html += `<div class="d-blank"><b>${day ? '这一天没有后续安排' : '暂时没有安排'}</b><span class="dm">说出时间和要做的事，例如「明早七点叫我」。</span>` +
+    (day || D.month ? '<button class="d-cta" data-schedule>管理闹钟和提醒</button>' : '') + '</div>';
   set('dNext', html);
+}
+function plan() {
+  const now = new Date(), data = agenda(now);
+  if (data !== D.calendar || D.selected !== D.day || D.displayedMonth !== D.month || D.synced !== ui.alarms.synced) {
+    calendar(now, data);
+    timeline(now, data);
+    D.calendar = data;
+    D.selected = D.day;
+    D.displayedMonth = D.month;
+    D.synced = ui.alarms.synced;
+  }
+  const timers = ui.alarms.items.filter(v => v.kind === 'timer');
+  set('dTimers', head('◷', '快捷倒计时', '点一下就开始') + `<div class="d-quick">${[3, 5, 10, 15, 30, 60].map(n => `<button data-timer="${n}">${n} 分</button>`).join('')}</div>` +
+    timers.map(v => `<div class="d-tl"><b data-left="${v.at}"></b><span>${esc(v.label || '倒计时')}</span><i>${hhmm(v.at)} 响</i></div>`).join(''));
   // 清单（带进度）
   const l = ui.lists && ui.lists.lists;
   const all = l ? Object.values(l).flat() : [], done = all.filter(x => x.done).length;
@@ -375,19 +416,18 @@ function apps() {
   set('dApps', APPS.map(([k, ic, name, sub]) => `<button class="dc d-app${live[k] && live[k].hot ? ' hot' : ''}" data-app="${k}"><span class="d-app-ic">${ic}</span>` +
     `<span class="d-app-tx"><b>${name}</b><small>${esc(live[k] ? live[k].text : sub)}</small></span></button>`).join(''));
 }
-function render(force) {
-  if (force) D.sig = {};
+function render() {
   apply();
-  if (!on()) return;
+  if (!on() || D.talk || D.tab === 'chat') return;
   ask();
-  if (D.tab === 'home' || force) home();
-  if (D.tab === 'smart' || force) smart();
-  if (D.tab === 'plan' || force) plan();
-  if (D.tab === 'tools' || force) apps();
+  if (D.tab === 'home') home();
+  if (D.tab === 'smart') smart();
+  if (D.tab === 'plan') plan();
+  if (D.tab === 'tools') apps();
 }
 
 async function loadCost() {
-  if (DEMO || !on() || Date.now() - D.costAt < 10 * 60e3) return;
+  if (DEMO !== null || !on() || D.tab !== 'home' || D.talk || document.hidden || !shownCards().includes('nums') || Date.now() - D.costAt < 10 * 60e3) return;
   D.costAt = Date.now();
   try {
     const d = await (await fetch('/api/billing')).json();
@@ -407,7 +447,7 @@ function watchTalk() {
   if (busy) { D.idleAt = 0; if (!D.talk && D.tab !== 'chat') { D.talk = true; apply(); } }
   else if (D.talk) {
     if (!D.idleAt) D.idleAt = Date.now();
-    else if (Date.now() - D.idleAt > 8000) { D.talk = false; D.idleAt = 0; apply(); render(true); }
+    else if (Date.now() - D.idleAt > 8000) { D.talk = false; D.idleAt = 0; render(); }
   }
 }
 
@@ -438,15 +478,31 @@ $('dash').addEventListener('click', e => {
   if ((t.closest('[data-mact]') || t.closest('[data-mtag]') || t.closest('[data-msec]')) && window.musicApi) return window.musicApi.click(t);
   const md = t.closest('[data-media]');
   if (md) return dailyPost('media', md.dataset.media === 'stop' ? { stop: true } : { kind: 'radio', name: md.dataset.media });
-  const dy = t.closest('[data-day]');
-  if (dy) { D.day = D.day === dy.dataset.day ? null : dy.dataset.day; return render(true); }
+  if (t.closest('[data-missed]')) return openSettingCard($('missedSettings'));
+  if (t.closest('[data-schedule]')) return openSettingCard($('alarmList'));
+  if (t.closest('[data-media-settings]')) return openSettingCard($('mediaCard'));
+  const shortcut = t.closest('[data-brief]');
+  if (shortcut) {
+    const action = shortcut.dataset.brief;
+    if (action === 'weather') return window.openWeather(true);
+    if (action === 'lists') return openSettingCard($('listsCard'));
+    D.month = 0; D.day = null; $('dNext').scrollTop = 0;
+    return setTab('plan');
+  }
+  const dy = t.closest('[data-day]'), month = t.closest('[data-month]');
+  if (dy || month) {
+    if (month) D.month = Number(month.dataset.month);
+    D.day = dy && D.day !== +dy.dataset.day ? +dy.dataset.day : null;
+    $('dNext').scrollTop = 0;
+    return plan();
+  }
   const tm = t.closest('[data-timer]');
   if (tm) return post('/api/text', { text: `倒计时 ${tm.dataset.timer} 分钟` });
   const nt = t.closest('[data-note]');
   if (nt) return dailyPost('notes', { read: nt.dataset.note });
   if (t.closest('[data-phone]')) return $('listsPhone').click();
   const rm = t.closest('[data-room]');
-  if (rm) { D.room = rm.dataset.room; return render(true); }
+  if (rm) { D.room = rm.dataset.room; return smart(); }
   if (t.closest('[data-openha]') && window.miApi) return window.miApi.openHome(true, 'ha');
   const op = t.closest('[data-open]');
   if (op && window.miApi) return window.miApi.openHome(true);
@@ -456,20 +512,21 @@ $('dash').addEventListener('click', e => {
 });
 if (window.miApi) window.miApi.longPress($('dash'), '[data-dev]', el => window.miApi.openDetail(el.dataset.dev));
 if (window.miApi && window.igApi) window.miApi.longPress($('dash'), '[data-light]', el => window.igApi.openLight(el.dataset.light));
-document.addEventListener('visibilitychange', apply);
+document.addEventListener('visibilitychange', () => document.hidden ? apply() : render());
+document.addEventListener('screenchange', e => {
+  if (on() && e.detail.view.startsWith('main/') && !e.detail.from.startsWith('main/')) render();
+});
 
 let n = 0;
 setInterval(() => {
   watchTalk();
   if (!on()) { if (document.body.classList.contains('dash-on')) apply(); return; }
-  const now = new Date(), tm = $('dTime');
-  const hm = pad(now.getHours()) + ':' + pad(now.getMinutes());
-  if (tm && tm.textContent !== hm) tm.textContent = hm;
-  if (++n % 2 === 0) render(false);
+  if (document.hidden || D.talk || D.tab === 'chat' || (window.screenNow && !window.screenNow().view.startsWith('main/'))) return;
+  if (++n % 2 === 0) render();
   if (n % 30 === 0) loadCost();
 }, 1000);
 window.dashTab = t => { if (!on()) return false; D.talk = false; setTab(t); return true; };   // 待机时有人走近：去选好的那页
-window.dashRender = () => { loadCost(); D.placed = ''; render(true); };
-window.dashMedia = () => { if (on() && shownCards().includes('media')) set('dMedia', media()); };   // 放歌换了一首：只重画这张卡片
-addEventListener('resize', () => { D.placed = ''; roomWidth(); render(true); });
+window.dashRender = () => { render(); loadCost(); };
+window.dashMedia = () => { if (on() && !D.talk && D.tab === 'home' && shownCards().includes('media')) set('dMedia', media()); };   // 放歌换了一首：只重画这张卡片
+addEventListener('resize', () => { roomWidth(); render(); });
 })();
