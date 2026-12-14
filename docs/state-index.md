@@ -19,7 +19,7 @@
 | ui.search | find-settings.js#jump | 分类→搜索→匹配或无结果→定位 | 退出清键盘和标记，语音切页清查询 |
 | ui.settings | settings.js#refreshPane | 关闭→分类→换页→关闭 | 同一次开启避免重复加载 |
 | ui.poll | settings.js#pollPanel | 显示→请求→等待→覆盖取消 | 无并发积压，重入立即刷新 |
-| ui.shutdown | settings.js#powerArmed | 点按→待确认→关机或超时 | 过时确认不能关机 |
+| ui.shutdown | settings.js#powerChoice | 待命→确认关机或重启→执行或撤销 | 切换动作、离开设置或五秒超时后撤销，连点不确认 |
 | ui.timezone | settings.js#tzLoad | 拉取→选择→提交→重载或延期 | 通话中避免强制重载 |
 | ui.wake-word | device-settings.js#ww | 录音→识别→选择→保存或重置 | 等待时不重入 |
 | ui.brightness | device-settings.js#renderBright | 自动→手动→跟随环境 | 不能回写过期滑块值 |
@@ -74,7 +74,7 @@
 | client.agent | mcp.py#PAGE_TOOLS | 请求→下发→按需读回 | 请求成功不能当成已显示 |
 | client.turn | app.py#set_state | 空闲→连接→听→想→说→空闲 | 识别中和打断中按标志进一步区分 |
 | client.barge | app.py#abort_pending | 打断→静音旧帧→确认→新一轮 | 旧回复不能串入新问题 |
-| client.listen | app.py#listen_after_reply | 播完→追问窗口→继续或超时 | 尊重模式、手动按键和静音键 |
+| client.listen | listening.py#Listening | CLOSED→AFTER_REPLY→DRAINING→OPENING→UPLOADING | 切换轮次后旧请求不得打开麦克风，发送失败或取消回到空闲 |
 | client.reconnect | app.py#reconnect_after_reply | 待切换→播完→重连 | 避免截断当前回答 |
 | client.transport | hub.py#Hub | 建连→握手→收发→断开 | 断开结束旧任务 |
 | client.wake | kws.py#Kws | 采样→命中→抑制→复位 | 连续音频避免重复唤醒 |
@@ -112,6 +112,7 @@
 | client.call | intercom.py#Intercom | idle→ringing→connecting→talking→ended→idle | 先摘掉旧通话再等待清理，迟到的回调不得改变新来电 |
 | client.door | door.py#Door | 按铃→查看→延长或关闭 | 超时释放画面 |
 | client.update | update.py#nightly_request | 发现→等待窗口→请求安装 | 忙时延后 |
+| client.maintenance | update.py#Maintenance | ready→queued 或 checking_power→halting | 安装和电源操作在第一次异步等待前互斥，排队也算忙 |
 | client.backup | backup.py#DeviceBackup | 保存→请求恢复→应用 | 恢复需匹配目标 |
 | client.usb | usb.py#Usb | 切角色→挂载→导入→卸载 | 阻止同时导入 |
 | client.watch | kiosk_watch.py#Watch | 在线→无页面→宽限→重开 | 短暂断连不重启 |
@@ -131,8 +132,8 @@
 | client.child | kids.py#blocked | 允许→达到上限或就寝→解锁 | 本地日期变化重算时长 |
 | client.clone | app.py#clone_record_start | 开始录制→结束→上传或取消 | 退出清录音状态 |
 | client.avatar | app.py#avatar_use | 获取素材→生成→应用或放弃 | 不替换未确认形象 |
-| client.auto-update | app.py#_auto_update_tick | 等待更新→检查空闲→安装或推迟 | 更新与关机不冲突 |
-| client.power | app.py#power_off | 确认→检查更新→关机或拒绝 | 避免打断安装 |
+| client.auto-update | app.py#_auto_update_tick | 夜间窗口→检查占用和临近提醒→排队或延后 | 仅提交成功后记录本地日期，重启后不重复提交 |
+| client.power | app.py#power_off | 确认→检查更新→关机或重启→失败恢复 | 重复请求共享检查结果，不允许中途改变动作 |
 | client.audition | app.py#preview_tone | 临时调音量→试听→取消或恢复 | 不能覆盖响铃音量 |
 | client.vocab | toolbox.py#get_dict_lookup | 查词→缓存或请求→展示 | 结果匹配查询词 |
 | client.fx | toolbox.py#_set_fx_memo | 命中→失效→拉取或退避 | 失败不反复并发请求 |
@@ -151,6 +152,7 @@
 | system.proximity | screen/vcnl4200-proximity-daemon.py#Gate | 远→靠近→唤醒→重新布防 | 避免持续触发 |
 | system.wake | screen/screen-wake-daemon.py#motion_detected | 熄屏→移动→唤醒 | 亮屏时避免多余写入 |
 | system.ota | update/thinksmart-update#set_job | 下载→安装→自检→成功或回滚 | 新版本必须通过健康检查 |
+| system.recovery | update/thinksmart-update#read_pending | 识别恢复记录→重试自检或继续回滚→持久化结论 | 恢复记录损坏或冲突时暂停安装，恢复未完成前保留证据 |
 | system.net | net/thinksmart-net-ctl#_net_lock | 加锁→修改配置→应用→释放 | 网络设置串行执行 |
 | system.airplay | airplay/thinksmart-airplay-install#allow_publishing | 安装→允许发现→检查服务 | 重试可复用已安装组件 |
 | system.usb | usb/thinksmart-usb-mode#wait_role | 请求切换→等待角色→就绪或超时 | 成功后再读取挂载 |
@@ -194,6 +196,7 @@
 | hub.screenshot | agent/device_health.py#take_pending | 请求→待领取→处理 | 请求一次消费 |
 | hub.auth | admin/auth.py#SessionStore | 登录→有效→登出或过期 | 过期后重新鉴权 |
 | hub.presence | admin/presence.py#beat | 上线→心跳→离线 | 不能把缓存当作实时状态 |
+| hub.replay | admin/replay.py#project | 采集有界快照→逐小时汇总→匹配设备 | 当前心跳与历史活动分开，旧设备尾号冲突时不做归属推断 |
 | hub.download | admin/model_download.py#start | 启动→下载→成功或失败 | 运行中避免重复启动 |
 | hub.backup | admin/backup.py#Backups | 待机→备份→完成或失败 | 失败后释放运行锁 |
 | hub.approval | admin/grokbot.py#GrokBotAdmin | 申请→等待→批准或失败 | 状态仅属于当前申请 |
@@ -248,6 +251,7 @@
 | admin.names | ui/names.js#renderCallNames | 编辑→提交→回读 | 保存完成才清修改标志 |
 | admin.speech | ui/speech.js#saveAndReload | 修改→保存→重载 | 保存失败保留编辑状态 |
 | admin.health | ui/status.js#statusExtra | 进入→采集→切走 | 离页停止刷新 |
+| admin.replay | ui/replay.js#renderReplay | 载入快照→选时段或设备→查看阶段→回到全部 | 刷新失败保留上次结果，离开页面丢弃迟到响应 |
 | admin.call | call.html#finish | 选设备→授权→呼叫→挂断 | 结束释放媒体流 |
 | admin.message | msg.html#recStart | 录音→停止→发送或放弃 | 发送中避免双击 |
 | admin.photo | photo.html#sendMany | 选择→压缩→发送→查询结果 | 过期请求不得覆盖新选择 |

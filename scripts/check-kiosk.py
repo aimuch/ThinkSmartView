@@ -94,6 +94,19 @@ addEventListener('load', async () => {
     report({sampleEnd:true});
     handlers.open_page({page:'settings.system'});
     await frame();
+    // Demo only. Arm each choice once, never confirm either action.
+    if (node('#rebootBtn')) {
+      assert(DEMO === 'idle' && !node('#powerBtn.armed') && !node('#rebootBtn.armed'), 'power state');
+      await tap('#powerBtn', '#powerBtn.armed');
+      await tap('#rebootBtn', '#rebootBtn.armed');
+      assert(!node('#powerBtn.armed'), 'shared power confirmation');
+      handlers.power({state:'reboot'});
+      await frame();
+      assert(screenNow().view === 'powerOff' && !node('#rebootBtn.armed'), 'restart cover');
+      handlers.power({state:'failed'});
+      await frame();
+      assert(screenNow().view === 'settings/system', 'restart recovery');
+    }
     openPerf(true);
     await frame();
     assert(screenNow().view === 'perf', 'covered settings');
