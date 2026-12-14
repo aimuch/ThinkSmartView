@@ -3,6 +3,7 @@
   uv run --no-project --with numpy --with soxr --with websockets --with aiohttp --with pytest --with pytest-asyncio \\
       python -m pytest -q tests
 """
+from collections import deque
 import sys
 import types
 
@@ -11,9 +12,44 @@ import numpy as np
 sys.modules.setdefault('sounddevice', types.ModuleType('sounddevice'))
 sys.modules.setdefault('thinksmart_client.webrtc_apm', types.ModuleType('thinksmart_client.webrtc_apm'))
 
+from thinksmart_client.aec import Aec, _FAR_PENDING_MAX  # noqa: E402
 from thinksmart_client.audio import CUT_LEVEL, FADE, OUT_RATE, Player  # noqa: E402
 
 BLOCK = 960
+
+
+def test_far_reference_matches_mean_and_outlives_callback_buffer():
+    aec = Aec.__new__(Aec)
+    aec._far_pending = deque()
+    rng = np.random.default_rng(42)
+    for shape in ((BLOCK, 2), (BLOCK, 1), (BLOCK,), (BLOCK, 4), (2 * BLOCK, 2)):
+        source = rng.normal(size=shape).astype(np.float32)
+        if len(source) > BLOCK:
+            source = source[::2]
+        saved = source.copy()
+        expected = saved.mean(axis=1) if saved.ndim == 2 else saved
+        aec.feed_far(source)
+        np.testing.assert_array_equal(source, saved)
+        source.fill(0)
+        mono = aec._far_pending.pop()
+        np.testing.assert_array_equal(mono, expected)
+        assert mono.dtype == np.float32
+
+
+def test_stalled_capture_drops_oldest_and_silence_clears_tail():
+    aec = Aec.__new__(Aec)
+    aec._far_pending = deque()
+    p = Player()
+    p.push(np.full((BLOCK, 2), 0.5, np.float32))
+    aec.feed_far(p.pull(BLOCK))
+    for _ in range(_FAR_PENDING_MAX):
+        aec.feed_far(p.pull(BLOCK))
+    assert len(aec._far_pending) == _FAR_PENDING_MAX
+    assert not np.any(aec._far_pending)
+    assert p.ran_out == [0.5] and p._tail == 0 and p.level == 0
+    p.push(np.ones((BLOCK // 2, 2), np.float32))
+    padded = p.pull(BLOCK)
+    assert p._tail == 0 and not padded[BLOCK // 2:].any()
 
 
 def tone(seconds, amp=0.5, phase=0.0):

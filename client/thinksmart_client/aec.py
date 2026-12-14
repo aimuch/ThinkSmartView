@@ -58,7 +58,15 @@ class Aec:
 
     def feed_far(self, outdata):
         """Output callback: just queue a mono copy (microseconds)."""
-        mono = outdata.mean(axis=1, dtype=np.float32) if outdata.ndim > 1 else np.array(outdata, dtype=np.float32)
+        if outdata.ndim == 2 and outdata.shape[1] == 2 and outdata.dtype == np.float32:
+            # PortAudio reuses outdata. Add into a new buffer, then scale it in place.
+            # The stereo callback runs 50 times/s even in silence.
+            mono = outdata[:, 0] + outdata[:, 1]
+            mono *= 0.5
+        elif outdata.ndim > 1:
+            mono = outdata.mean(axis=1, dtype=np.float32)
+        else:
+            mono = np.array(outdata, dtype=np.float32)
         self._far_pending.append(mono)
         while len(self._far_pending) > _FAR_PENDING_MAX:
             self._far_pending.popleft()

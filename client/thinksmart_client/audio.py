@@ -117,7 +117,8 @@ class Player:
                     k = min(FADE, got)
                     out[got - k:got] *= _ramp(k)[::-1]
                 self._fade_in = True
-        self._tail = float(np.abs(out[n - 1]).max())
+        # A short block ends in zero padding, including every idle callback.
+        self._tail = float(np.abs(out[n - 1]).max()) if got == n else 0.0
         self._sounding = got == n
         self.level = float(np.sqrt(np.mean(out[:got] ** 2))) if got else 0.0
         if got:
