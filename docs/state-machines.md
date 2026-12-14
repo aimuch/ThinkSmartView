@@ -5,7 +5,40 @@
 
 改这些地方之前先读对应的一节；新加一个会改这些状态的入口时，照「规矩」那几条检查一遍。
 
-整理于 2026-11-19（客户端 0.1.702）。
+更新于 2026-12-14，客户端 0.1.739。下文详解八个跨模块问题。[运行状态索引](state-index.md)按设备界面、兼容页、客户端、系统层、网关、后台与讲题拆分，包含隐式状态、已有显式状态及它们之间的衔接。每项提供稳定 ID、源码锚点、典型路径和需要验证的约束。
+
+## 找到要改的入口
+
+在仓库根目录执行，使用 Python 标准库，无需启动服务。
+
+```sh
+python3 scripts/check-states.py
+python3 scripts/check-states.py --find 响铃
+python3 scripts/check-states.py --find client.turn --json
+python3 scripts/check-states.py --flags --find app.py
+python3 scripts/check-states.py --scan --json
+```
+
+默认检查 ID 唯一、文件存在、代码锚点和转换描述。JSON 输出的行号由源码即时定位，重构前后都可使用。`--flags` 从 Python AST 提取多次赋字符串、布尔或空值的属性，从 JS 和 HTML 提取部分属性赋值及定时器。`--scan` 过滤已有索引的文件，列出需要人工检查的新文件。对已登记文件新增字段，用 `--flags` 复查。运行时无需扫描，也不引入状态机框架。
+
+覆盖目标是本仓库部署的应用路径。排除测试、演示、第三方前端库、农历依赖、未部署的上游管理端和数字人项目。扫描不能穷举动态字段、隐式时间条件、跨进程时序和硬件竞态。检查通过表示索引可定位，行为仍须按用例验证。新功能先找出谁拥有状态、可被什么中断、恢复后哪些旧请求应作废，再修改对应入口和用例。
+
+| 改动 | 验证 |
+|---|---|
+| 层级、待机、语音导航、慢请求取消 | `scripts/check-ui.py` 与 `scripts/check-kiosk.py` |
+| 屏幕连接、历史、智能体读回 | `client/tests/test_page_state.py`、`test_robustness.py` |
+| 对话和播音中断 | `client/tests/test_barge_in.py` |
+| 跨日、月末、节假日与贪睡 | `client/tests/test_agenda.py`、`test_alarms.py` |
+| 网关导航和权限 | `scripts/check-ui.py` 与网关后台测试 |
+
+## 智能体如何使用设备反馈
+
+`self.screen.open_page` 返回 `status=requested` 只表示已下发。响铃、关机、网络切换或未提交录音可能阻止立即显示。需要确认时，等待页面稳定后调用一次 `self.screen.get_state`。工具与设备本地 `GET /api/page-state` 的 `runtime` 共用一个只读投影。
+
+- `screen=reported` 表示当前 v2 事件流已收到有效页面名，`visible` 为页面未隐藏且未标记熄屏。它不能证明用户目视确认，也不能保证网络中断已被检测。断开或未知页面返回 `unknown`，不要自动重发有副作用的命令。
+- `view=main/home` 是仪表盘首页，`home` 是家居，`settings/search` 表示搜索，`ring` 表示响铃层。只投影白名单内的页面，不返回页面内容、用户输入、历史、联系人或提醒文字。
+- `turn` 在五个对话阶段上补充 `interrupting`、`recognising`，前者优先。`uploading`、`ringing` 分别来自客户端的音频上传和响铃状态。读取无需额外采集硬件信息。
+- 本地接口保留 `view`、`since`、`recent`，断开后仍可查上次记录。v2 通过 `/events?screen=v2` 获取连接标识，最新连接接管上报。普通 `/events` 只读观察不接管。乱序和过期请求返回 409。同页同可见性去重，最多保留 20 条。
 
 ## 总览
 
@@ -14,7 +47,7 @@
 | 1 | 屏幕上是哪一页 | 页面：各 `.sheet` 的 `on`、`#standby[hidden]`、`body[data-dash]`、`body.fresh` | 有：`screen.js` 算出来，`GET /api/page-state`、日志 `page view:` |
 | 2 | 仪表盘页签和对话时自动切页 | 页面 `dash.js` 的 `D.tab`、`D.talk`、`D.idleAt` | 包含在 1 里（`main/<页签>`） |
 | 3 | 首页放不放得下 | 页面 `body.home-tight` | 没有（只是排版） |
-| 4 | 一轮对话 | 客户端 `App.state` 加十来个标志 | 部分：`App.status()`（`state`、`uploading`、`recognising`） |
+| 4 | 一轮对话 | 客户端 `Client.state` 加十来个标志 | 部分：`Client.status()`（`state`、`uploading`、`recognising`） |
 | 5 | 和网关的连接 | 客户端 `hub.connected`、`reconnect_after_reply` | `/api/health` 的 `hub` |
 | 6 | 屏幕亮、暗、熄 | 客户端 `device.Screen`、系统层 idle-blanker、接近 / 光线守护进程 | 分散：`$XDG_RUNTIME_DIR/thinksmart-screen-state.json`、`thinksmart-proximity.json` |
 | 7 | 谁在用喇叭和音量 | 客户端 `held_volume`、`sleep_saved_volume`、`preview`、`ring` | 没有 |
@@ -24,23 +57,9 @@
 
 ## 1. 屏幕上是哪一页
 
-**状态**：页面上能盖住首页的有 11 个全屏层（`index.html` 里的 `.sheet`）：设置、工作台、家居、天气、选模型、
-性能、Wi‑Fi、形象库等，再加待机页 `#standby` 和仪表盘的页签。每一层用自己的 `classList.toggle('on')`
-或 `hidden` 开关，大约 30 处代码在改，没有统一的打开 / 关闭函数。
+页面由 `screen.js` 从实际打开的面板、弹层、待机页、响铃与仪表盘推导前台。多层并存时读取 CSS 层级，同级按文档顺序。设置搜索、设置分类和工作台页签分别报告。没有覆盖层时使用 `main/<页签>`，普通布局使用 `main/welcome` 或 `main/convo`。
 
-**怎么算现在是哪一页**（`web/v2/screen.js`，0.1.702 起）：
-1. 待机页露着，就是 `standby`；
-2. 否则取最后一个 `.sheet.on`（DOM 里靠后的盖在上面）。设置带分页（`settings/system`），工作台带页签（`work/rack`）；
-3. 都没有，就是 `main/<仪表盘页签>`。不是仪表盘布局时，是 `main/welcome`（还没开始对话）或 `main/convo`。
-
-结果一变就发 `screenchange` 事件，并报给客户端：设备日志记一行 `page view: …`；
-`curl 127.0.0.1:8090/api/page-state` 能查到现在是哪一页，以及最近 20 次切换。
-
-**规矩**
-- 某一页被盖住时，它 `display: none`，量出来的大小都是 0：**不要在看不见的时候量排版**（见第 3 节）。
-- 只在某一页露着时才做的事（轮询、动画），要在它**盖上和露出来时都重新判断**。不能只在「切分页」这一个入口判断；
-  设置页的性能轮询就是靠监视 `#settings` 的 class 做到这一点的（`app.js` 里的 `perfMini`）。
-- 新加的全屏层用 `.sheet` 和 `on`，`screen.js` 会自动认出来；id 就是它报出来的名字。
+`screenchange` 提供 `view`、`from` 和 `visible`，包括同页熄屏和恢复。页面立即响应，稳定 60 毫秒后才上报。性能详情、系统摘要和 USB 刷新由 `settings.js` 的 `pollPanel` 负责，退出中止请求，重新进入立即刷新。倒计时读取前台缓存，不再每秒查询所有面板。添加新层时同步检查 `opened`、观察列表、CSS 层级、`screen_state.VIEWS` 和遮挡恢复测试。
 
 **出过的问题**：从工作台切回「对话」页时，时钟压在了页签上（0.1.701 修好，见第 3 节）。
 
@@ -77,7 +96,7 @@ stateDiagram-v2
 
 ## 4. 一轮对话（`app.py`）
 
-`App.state` 有五个值：`idle`、`connecting`、`listening`、`thinking`、`speaking`，只由 `set_state()` 改。
+`Client.state` 有五个值：`idle`、`connecting`、`listening`、`thinking`、`speaking`，只由 `set_state()` 改。
 细一点的阶段由这些标志一起决定：
 
 | 标志 | 意思 | 置上 | 清掉 |
@@ -133,7 +152,7 @@ stateDiagram-v2
 | 接近、触摸、光线守护进程 | 走近亮屏（`Gate`，按开机时的读数校准）、碰一下亮屏、测光 | `thinksmart-proximity.json`（`baseline`、`threshold`、`lux`） |
 
 **规矩**：客户端只写「想要什么」（提示文件），由系统层决定背光，客户端再读回来；客户端不直接写背光。
-熄屏时页面不停：`body.screen-dark` 只暂停动画（2026-11-15 用户明确说过不要黑屏）。
+熄屏时保留事件连接，`body.screen-dark` 暂停装饰动画和前台轮询。
 
 ## 7. 谁在用喇叭和音量
 
