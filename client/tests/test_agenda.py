@@ -80,3 +80,30 @@ def test_snooze_and_tomorrow_briefing(tmp_path):
     assert preview(ui, now)[:3] == [[normal['snooze'], '散步'], [normal['at'], '散步'],
                                    [(now + dt.timedelta(hours=32)).timestamp(), '散步']]
     assert preview({}, now) == []
+
+
+@pytest.mark.skipif(not shutil.which('node'), reason='node not installed')
+def test_cache_expires_at_event_midnight_clock_rollback_or_new_data():
+    script = (V2 / 'agenda.js').read_text() + r"""
+const assert = require('node:assert/strict');
+const cache = createAgendaCache();
+const at = (h, m=0) => new Date(2026, 11, 31, h, m);
+const ui = {alarms:{items:[{kind:'alarm', at:+at(10)/1000}]}};
+const initial = cache(ui, at(9));
+assert.equal(cache(ui, at(9,59)), initial);
+const expired = cache(ui, at(10));
+assert.equal(expired.items.length, 0);
+assert.equal(cache(ui, at(9,59)).items.length, 1);
+ui.alarms.items = [];
+const empty = cache(ui, at(9,59));
+assert.equal(empty.items.length, 0);
+assert.equal(cache(ui, at(23,59)), empty);
+const year = cache(ui, at(24));
+assert.notEqual(year, empty);
+assert.equal(year.start, +at(24));
+ui.status = {sleep:{enabled:true,start:'21:00',end:'06:00'}};
+assert.ok(cache(ui,at(24)).items.length);
+ui.status.sleep.enabled=false;
+assert.equal(cache(ui,at(24)).items.length, 0);
+"""
+    subprocess.run(['node', '-e', script], check=True)

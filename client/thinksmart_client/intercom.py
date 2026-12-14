@@ -110,6 +110,8 @@ def make_tracks(intercom):
     import av
     from aiortc import MediaStreamTrack, VideoStreamTrack
 
+    owner = intercom.call
+
     class CameraTrack(VideoStreamTrack):
         def __init__(self):
             super().__init__()
@@ -127,10 +129,16 @@ def make_tracks(intercom):
                     from . import camera
                     await camera.bridge_hold()          # 摄像头桥用时才开（camera.py）
                     self.bridge = True
+                    if intercom.call is not owner:
+                        self.stop()
+                        raise asyncio.CancelledError
                     self.proc = await asyncio.create_subprocess_exec(
                         'ffmpeg', '-v', 'error', '-use_wallclock_as_timestamps', '1', '-f', 'v4l2', '-i', CAMERA,
                         '-vf', self.filter, '-pix_fmt', 'yuv420p', '-f', 'rawvideo', '-',
                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                    if intercom.call is not owner:
+                        self.stop()
+                        raise asyncio.CancelledError
                 except OSError as e:
                     log.warning('intercom: camera: %s', e)
                     self.dead = True
@@ -152,7 +160,9 @@ def make_tracks(intercom):
             f.pts, f.time_base = self.n, fractions.Fraction(1, FPS)
             self.n += 1
             if intercom.self_view.due():
-                await intercom.self_view.put(await asyncio.to_thread(self.enc.encode, f, 320))
+                jpeg = await asyncio.to_thread(self.enc.encode, f, 320)
+                if intercom.call is owner:
+                    await intercom.self_view.put(jpeg)
             return f
 
         def stop(self):
@@ -179,14 +189,14 @@ def make_tracks(intercom):
                 await asyncio.sleep(0.005)
             pcm = np.zeros(want, np.float32)
             got = 0
-            while got < want and intercom.mic:
+            while intercom.call is owner and got < want and intercom.mic:
                 b = intercom.mic.popleft()
                 take = min(len(b), want - got)
                 pcm[got:got + take] = b[:take]
                 if take < len(b):
                     intercom.mic.appendleft(b[take:])
                 got += take
-            if intercom.muted:
+            if intercom.call is not owner or intercom.muted:
                 pcm[:] = 0
             f = av.AudioFrame.from_ndarray(np.clip(pcm * 32768, -32768, 32767).astype('<i2').reshape(1, -1),
                                            format='s16', layout='mono')
@@ -198,6 +208,14 @@ def make_tracks(intercom):
 
 
 class Intercom:
+    TRANSITIONS = {
+        'idle': {'ringing'},
+        'ringing': {'connecting', 'ended'},
+        'connecting': {'talking', 'ended'},
+        'talking': {'ended'},
+        'ended': {'idle', 'ringing'},
+    }
+
     def __init__(self, hub_http, device_id, channel, publish, rotation_filter, settings=None, on_active=None,
                  ring=None, saved=None):
         self.hub_http = hub_http
@@ -223,6 +241,9 @@ class Intercom:
         self.ended_text = ''
         self.task = None
         self.ring_task = None
+        self.receivers = set()
+        self.idle_timer = None
+        self.recent_ids = collections.deque(maxlen=HISTORY)
 
     # ---- 状态 ----
 
@@ -253,6 +274,11 @@ class Intercom:
         self.publish('intercom', self.view())
 
     def _set(self, state):
+        if state not in self.TRANSITIONS[self.state]:
+            raise RuntimeError(f'invalid call transition {self.state} -> {state}')
+        if self.idle_timer:
+            self.idle_timer.cancel()
+            self.idle_timer = None
         was = self.active
         self.state = state
         if self.active != was:
@@ -300,9 +326,12 @@ class Intercom:
     async def _event(self, e):
         kind, call_id = e.get('type'), e.get('id')
         if kind == 'ring':
-            if self.state != 'idle' and self.state != 'ended':
+            if not call_id or call_id in self.recent_ids:
+                return
+            if self.active:
                 await self._post('busy', call_id)
                 return
+            self.recent_ids.append(call_id)
             self.call = {'id': call_id, 'caller': str(e.get('caller') or '家人')[:20], 'offer': e.get('sdp') or '',
                          'rang': time.time(), 'rang_m': time.monotonic(), 'started': None}
             self.muted = self.camera_off = False
@@ -327,9 +356,21 @@ class Intercom:
     async def accept(self):
         if self.state != 'ringing' or not self.call:
             raise ValueError('现在没有来电')
-        from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
-        self._set('connecting')
         call = self.call
+        self._set('connecting')
+        try:
+            await self._answer(call)
+        except asyncio.CancelledError:
+            if self.call is call:
+                await self._end('failed')
+            raise
+        except Exception as e:
+            log.warning('intercom: cannot answer: %s', e)
+            if self.call is call:
+                await self._end('failed')
+
+    async def _answer(self, call):
+        from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
         self.mic.clear()
         # 不用 STUN：只走家里局域网和 Tailscale（网关发布了家里网段）。不写的话 aiortc 默认去问 Google 的 STUN，
         # 连不上时收集候选地址要等十来秒（2026-11-14 书房那台实测接听后 11 秒才开始连）
@@ -339,7 +380,11 @@ class Intercom:
 
         @pc.on('track')
         def on_track(track):
-            bg.spawn(self._play(track) if track.kind == 'audio' else self._show(track), name=f'intercom-{track.kind}')
+            if self.pc is not pc:
+                return
+            task = bg.spawn(self._play(track) if track.kind == 'audio' else self._show(track), name=f'intercom-{track.kind}')
+            self.receivers.add(task)
+            task.add_done_callback(self.receivers.discard)
 
         @pc.on('connectionstatechange')
         async def on_state():
@@ -353,64 +398,75 @@ class Intercom:
             elif pc.connectionState in ('failed', 'closed') and self.state in ('connecting', 'talking'):
                 await self._end('failed' if pc.connectionState == 'failed' else 'hangup')
 
-        try:
-            await pc.setRemoteDescription(RTCSessionDescription(sdp=call['offer'], type='offer'))
-            pc.addTrack(cam)        # 挂到手机发来的那两路上（aiortc 按种类配对），变成双向
-            pc.addTrack(mic)
-            await pc.setLocalDescription(await pc.createAnswer())
-        except Exception as e:
-            log.warning('intercom: cannot answer: %s', e)
-            await self._end('failed')
+        await pc.setRemoteDescription(RTCSessionDescription(sdp=call['offer'], type='offer'))
+        if self.call is not call:
             return
-        if not await self._post('answer', call['id'], pc.localDescription.sdp):
+        pc.addTrack(cam)
+        pc.addTrack(mic)
+        answer = await pc.createAnswer()
+        if self.call is not call:
+            return
+        await pc.setLocalDescription(answer)
+        if self.call is not call:
+            return
+        ok = await self._post('answer', call['id'], pc.localDescription.sdp)
+        if not ok and self.call is call:
             await self._end('hangup', tell_hub=False)
 
     async def decline(self):
-        if self.state != 'ringing' or not self.call:
-            return
-        await self._post('decline', self.call['id'])
-        await self._end('declined', tell_hub=False)
+        if self.state == 'ringing':
+            await self._end('declined')
 
     async def hangup(self):
-        if self.state in ('ringing', 'connecting', 'talking') and self.call:
-            await self._post('hangup', self.call['id'])
-            await self._end('hangup', tell_hub=False)
+        if self.active:
+            await self._end('hangup')
 
     async def _end(self, reason, tell_hub=True):
+        # 在第一次 await 之前结束本地会话。此后只使用旧会话的局部引用。
         call, pc = self.call, self.pc
-        self.pc = None
-        if tell_hub and call and reason == 'failed':
-            await self._post('hangup', call['id'])
-        for t in self.tracks:
-            t.stop()
-        self.tracks = []
-        if pc:
+        if not call:
+            return
+        self.call = self.pc = None
+        if self.ring_task and self.ring_task is not asyncio.current_task():
+            self.ring_task.cancel()
+        self.ring_task = None
+        for task in self.receivers:
+            task.cancel()
+        self.receivers.clear()
+        for track in self.tracks:
             try:
-                await pc.close()
+                track.stop()
             except Exception:
-                pass
+                log.exception('intercom: cannot stop track')
+        self.tracks = []
         self.channel.clear()
         self.mic.clear()
         self.remote_view.clear()
         self.self_view.clear()
-        if call:
-            seconds = round(time.monotonic() - call['started_m']) if call.get('started_m') else 0
-            missed = not call.get('started') and reason in ('missed', 'declined')
-            self.history.insert(0, {'t': round(call['rang']), 'caller': call['caller'], 'seconds': seconds, 'missed': missed})
-            self.history = self.history[:HISTORY]
+        seconds = round(time.monotonic() - call['started_m']) if call.get('started_m') else 0
+        missed = not call.get('started') and reason in ('missed', 'declined')
+        self.history.insert(0, {'t': round(call['rang']), 'caller': call['caller'], 'seconds': seconds, 'missed': missed})
+        self.history = self.history[:HISTORY]
+        try:
             self.save(self.history)
-            self.ended_text = ({'missed': f"{call['caller']} 打来，没接到", 'declined': '已挂断',
-                                'failed': '没连上（检查网关的 Tailscale 子网路由）'}.get(reason)
-                               or f'通话结束 {seconds // 60}:{seconds % 60:02d}')
-            log.info('intercom: call with %s ended (%s, %d s)', call['caller'], reason, seconds)
-        self.call = None
+        except Exception:
+            log.exception('intercom: cannot save history')
+        self.ended_text = ({'missed': f"{call['caller']} 打来，没接到", 'declined': '已挂断',
+                            'failed': '没连上（检查网关的 Tailscale 子网路由）'}.get(reason)
+                           or f'通话结束 {seconds // 60}:{seconds % 60:02d}')
         self._set('ended')
-        bg.spawn(self._back_to_idle(), name='intercom-idle')
-
-    async def _back_to_idle(self):
-        await asyncio.sleep(4)
-        if self.state == 'ended':
-            self._set('idle')
+        self.idle_timer = asyncio.get_running_loop().call_later(4, self._set, 'idle')
+        if pc:
+            closing = bg.spawn(pc.close(), name='intercom-close')
+        try:
+            if tell_hub:
+                await self._post('decline' if reason == 'declined' else 'hangup', call['id'])
+        finally:
+            if pc:
+                try:
+                    await asyncio.shield(closing)
+                except Exception:
+                    log.exception('intercom: cannot close peer')
 
     def set_muted(self, on):
         self.muted = bool(on)

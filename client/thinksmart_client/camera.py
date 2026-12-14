@@ -45,20 +45,28 @@ async def _systemctl(*args):
         return 1, ''
 
 
-async def bridge_hold():
-    """要用摄像头了：桥没开就开起来（sudo -n systemctl start），等它能出画面。"""
+def _bridge_lock():
     if _bridge['lock'] is None:
         _bridge['lock'] = asyncio.Lock()
-    async with _bridge['lock']:
+    return _bridge['lock']
+
+
+async def bridge_hold():
+    """延迟关桥与新一轮开启共用一把锁，避免晚到的 stop 关闭正在用的桥。"""
+    async with _bridge_lock():
         _bridge['users'] += 1
         if _bridge['stopper']:
             _bridge['stopper'].cancel()
             _bridge['stopper'] = None
-        rc, state = await _systemctl('systemctl', 'is-active', BRIDGE_UNIT)
-        if state != 'active':
-            rc, _ = await _systemctl('sudo', '-n', 'systemctl', 'start', BRIDGE_UNIT)
-            log.info('camera bridge started (%s)', 'ok' if rc == 0 else f'failed {rc}')
-            await asyncio.sleep(BRIDGE_WARM)
+        try:
+            rc, state = await _systemctl('systemctl', 'is-active', BRIDGE_UNIT)
+            if state != 'active':
+                rc, _ = await _systemctl('sudo', '-n', 'systemctl', 'start', BRIDGE_UNIT)
+                log.info('camera bridge started (%s)', 'ok' if rc == 0 else f'failed {rc}')
+                await asyncio.sleep(BRIDGE_WARM)
+        except BaseException:
+            bridge_release()
+            raise
 
 
 def bridge_release(delay=BRIDGE_IDLE):
@@ -69,12 +77,13 @@ def bridge_release(delay=BRIDGE_IDLE):
 
     async def stop():
         await asyncio.sleep(delay)
-        _bridge['stopper'] = None
-        if _bridge['users'] == 0:
-            rc, state = await _systemctl('systemctl', 'is-active', BRIDGE_UNIT)
-            if state == 'active':
-                await _systemctl('sudo', '-n', 'systemctl', 'stop', BRIDGE_UNIT)
-                log.info('camera bridge stopped (nobody uses the camera)')
+        async with _bridge_lock():
+            _bridge['stopper'] = None
+            if _bridge['users'] == 0:
+                rc, state = await _systemctl('systemctl', 'is-active', BRIDGE_UNIT)
+                if state == 'active':
+                    await _systemctl('sudo', '-n', 'systemctl', 'stop', BRIDGE_UNIT)
+                    log.info('camera bridge stopped (nobody uses the camera)')
     try:
         _bridge['stopper'] = asyncio.get_running_loop().create_task(stop())
     except RuntimeError:
@@ -129,15 +138,21 @@ class Camera:
         self.users = 0
         self.changed = asyncio.Condition()
         self._stopper = None
-        self.stopping = False             # we terminated it (nobody watching): exit 255 is expected
+        self._start_lock = asyncio.Lock()
+        self.bridge_held = False
+        self.phase = 'idle'  # idle → starting → running → cooling → stopping → idle
 
     async def _start(self):
         if self.proc and self.proc.returncode is None:
-            return
+            if self.phase != 'stopping':
+                return
+            # 上一轮刚发出 terminate，不能把它当成还能取帧的进程。
+            await asyncio.wait_for(self.proc.wait(), 3)
+        self.phase = 'starting'
+        self.frame = None
         STILL.parent.mkdir(parents=True, exist_ok=True)
         STILL.unlink(missing_ok=True)
-        self.stopping = False
-        if not getattr(self, 'bridge_held', False):
+        if not self.bridge_held:
             await bridge_hold()
             self.bridge_held = True
         self.proc = await asyncio.create_subprocess_exec(*ffmpeg_args(self.rotation()), stdout=asyncio.subprocess.PIPE,
@@ -155,27 +170,40 @@ class Camera:
                 frames, buf = split_jpegs(buf + chunk)
                 if frames:
                     async with self.changed:
+                        if self.proc is not proc or self.phase == 'stopping':
+                            continue
                         self.frame, self.seq = frames[-1], self.seq + 1
                         self.changed.notify_all()
         finally:
-            async with self.changed:
-                self.changed.notify_all()
+            code = await proc.wait()
             if self.proc is proc:
-                code = await proc.wait()
-                err = (await proc.stderr.read()).decode('utf-8', 'replace').strip()[-300:] if code not in (0, 255) or not self.stopping else ''
+                stopping = self.phase == 'stopping'
+                self.phase = 'idle'
+                self.frame = None
+                async with self.changed:
+                    self.changed.notify_all()
+                err = (await proc.stderr.read()).decode('utf-8', 'replace').strip()[-300:] if code not in (0, 255) or not stopping else ''
                 log.info('camera off (ffmpeg exited %s%s)', code, f': {err}' if err else '')
 
     def _stop_later(self):
         if self._stopper:
             self._stopper.cancel()
+        if self.phase == 'running':
+            self.phase = 'cooling'
 
         async def stop():
             await asyncio.sleep(IDLE_STOP)
-            if self.users == 0 and self.proc and self.proc.returncode is None:
-                self.stopping = True
-                self.proc.terminate()
+            if self.users or self._stopper is not asyncio.current_task():
+                return
+            self._stopper = None
+            if self.proc and self.proc.returncode is None:
+                self.phase = 'stopping'
+                try:
+                    self.proc.terminate()
+                except ProcessLookupError:
+                    pass
                 self.frame = None
-            if self.users == 0 and getattr(self, 'bridge_held', False):
+            if self.bridge_held:
                 self.bridge_held = False
                 bridge_release()
         self._stopper = asyncio.create_task(stop())
@@ -185,12 +213,21 @@ class Camera:
         if self._stopper:
             self._stopper.cancel()
             self._stopper = None
-        await self._start()
+        try:
+            async with self._start_lock:
+                await self._start()
+                self.phase = 'running'
+        except BaseException:
+            if self.phase == 'starting' and not self._start_lock.locked():
+                self.phase = 'idle'
+            self.release()
+            raise
 
     def release(self):
-        self.users = max(0, self.users - 1)
-        if self.users == 0:
-            self._stop_later()
+        if self.users:
+            self.users -= 1
+            if not self.users:
+                self._stop_later()
 
     async def frames(self):
         """Preview JPEGs as they come (an async generator; the camera is held while it runs)."""

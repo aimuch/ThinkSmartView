@@ -17,6 +17,7 @@ if 'thinksmart_client.opus' not in sys.modules:
     sys.modules['thinksmart_client.opus'] = opus
 
 from thinksmart_client import app, quiet  # noqa: E402
+from thinksmart_client.ring_state import Ring  # noqa: E402
 
 NOW = datetime.datetime(2026, 11, 20, 21, 30).timestamp()
 
@@ -50,8 +51,8 @@ def client(q, ring=None, call=None):
     return c
 
 
-ALARM = {'items': [{'kind': 'alarm'}]}
-REMINDER = {'items': [{'kind': 'reminder'}]}
+ALARM = Ring([{'kind': 'alarm'}], [], 0, 70)
+REMINDER = Ring([{'kind': 'reminder'}], [], 0, 70)
 
 
 def test_what_is_heard():

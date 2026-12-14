@@ -69,8 +69,9 @@ let stream, seq = 0;
 function report(retry = false) {
   if (DEMO !== null || !stream) return;
   clearTimeout(S.timer);
+  const ticket = ++seq;
   S.timer = setTimeout(async () => {
-    const data = {view:S.view, visible:S.visible, stream, seq:++seq};
+    const data = {view:S.view, visible:S.visible, stream, seq:ticket};
     try {
       const r = await fetch('/api/page-state', {method:'POST', body:JSON.stringify(data)});
       if (r.status < 500) return;

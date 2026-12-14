@@ -296,18 +296,13 @@ $('dRz').addEventListener('pointerdown', e => {
 roomWidth();
 
 /* ---- 日程：月历、接下来（闹钟、提醒、天气播报、定时任务、作息排成一条时间线）、快捷倒计时、清单、留言 ---- */
-// 月历只在进入日程、数据变化、跨分钟时重新推算。选日期只读索引。
-let projection;
+const readAgenda = createAgendaCache();
 function agenda(now) {
-  const keys = [Math.floor(+now / 60000), ui.alarms.items, ui.broadcast, ui.tasks, ui.today, ui.calendar,
-    ui.status?.sleep?.enabled, ui.status?.sleep?.start, ui.status?.sleep?.end, ui.kids?.enabled, ui.kids?.bedtime];
-  if (!projection || keys.some((k, i) => k !== projection.keys[i])) {
-    const data = buildAgenda(ui, now);
-    if (D.day && (D.day < data.start || D.day >= data.end)) D.day = null;
-    if (projection && new Date(projection.data.start).getMonth() !== now.getMonth() && !D.day) D.month = 0;
-    projection = { keys, data };
-  }
-  return projection.data;
+  const data = readAgenda(ui, now);
+  if (D.day && (D.day < data.start || D.day >= data.end)) D.day = null;
+  if (D.month && !D.day && D.monthOfYear !== now.getMonth()) D.month = 0;
+  D.monthOfYear = now.getMonth();
+  return data;
 }
 function calendar(now, data) {
   if (D.day) D.month = new Date(D.day).getMonth() === now.getMonth() ? 0 : 1;
@@ -350,19 +345,33 @@ function timeline(now, data) {
       const relative = dayText(x.at / 1000);
       html += `<div class="d-dayh">${relative.length === 2 ? relative + ' · ' : ''}${x.at.getMonth() + 1}月${x.at.getDate()}日 周${WD[x.at.getDay()]}</div>`;
     }
-    const mins = Math.ceil((x.at - now) / 60000);
-    const until = mins > 0 && mins < 60 ? '还有 ' + mins + ' 分钟' : '';
-    const desc = [until, x.sub].filter(Boolean).join(' · ');
     html += `<div class="dp-event"><time>${hhmm(x.at / 1000)}</time><div><b>${esc(x.title)}</b>` +
-      (desc ? `<small>${esc(desc)}</small>` : '') + `</div><span>${esc(x.kind)}</span></div>`;
+      `<small hidden></small></div><span>${esc(x.kind)}</span></div>`;
   }
   if (!list.length) html += `<div class="d-blank"><b>${day ? '这一天没有后续安排' : '暂时没有安排'}</b><span class="dm">说出时间和要做的事，例如「明早七点叫我」。</span>` +
     (day || D.month ? '<button class="d-cta" data-schedule>管理闹钟和提醒</button>' : '') + '</div>';
   set('dNext', html);
+  const labels = $('dNext').querySelectorAll('.dp-event small');
+  D.rows = list.map((item, i) => ({ item, label: labels[i] }));
+  D.nextLabel = 0;
+}
+// 保留滚动位置、焦点和事件节点。只更新即将到来的安排，秒数不必对齐整分钟。
+function updateLabels(now) {
+  if (+now < D.nextLabel) return;
+  D.nextLabel = Infinity;
+  for (const {item, label} of D.rows) {
+    const mins = Math.ceil((item.at - now) / 60000);
+    const until = mins > 0 && mins < 60 ? '还有 ' + mins + ' 分钟' : '';
+    const desc = [until, item.sub].filter(Boolean).join(' · ');
+    if (label.textContent !== desc) label.textContent = desc;
+    if (label.hidden === !!desc) label.hidden = !desc;
+    if (mins > 0) D.nextLabel = Math.min(D.nextLabel, item.at - Math.min(mins - 1, 59) * 60000);
+  }
 }
 function plan() {
   const now = new Date(), data = agenda(now);
-  const changed = data !== D.calendar || D.displayedMonth !== D.month;
+  const lunar = ui.today?.lunar?.text;
+  const changed = data !== D.calendar || D.displayedMonth !== D.month || D.lunar !== lunar;
   if (changed || D.selected !== D.day || D.synced !== ui.alarms.synced) {
     if (changed) calendar(now, data);
     else if (D.selected !== D.day) {
@@ -372,11 +381,18 @@ function plan() {
       }
     }
     timeline(now, data);
+    D.lunar = lunar;
     D.calendar = data;
     D.selected = D.day;
     D.displayedMonth = D.month;
     D.synced = ui.alarms.synced;
   }
+  updateLabels(now);
+  if (D.planTimers === ui.alarms.items && D.lists === ui.lists && D.notes === ui.notes && D.date === data.start) return;
+  D.planTimers = ui.alarms.items;
+  D.lists = ui.lists;
+  D.notes = ui.notes;
+  D.date = data.start;
   const timers = ui.alarms.items.filter(v => v.kind === 'timer');
   set('dTimers', head('◷', '快捷倒计时', '点一下就开始') + `<div class="d-quick">${[3, 5, 10, 15, 30, 60].map(n => `<button data-timer="${n}">${n} 分</button>`).join('')}</div>` +
     timers.map(v => `<div class="d-tl"><b data-left="${v.at}"></b><span>${esc(v.label || '倒计时')}</span><i>${hhmm(v.at)} 响</i></div>`).join(''));
@@ -540,7 +556,8 @@ let n = 0;
 setInterval(() => {
   watchTalk();
   if (!on()) { if (document.body.classList.contains('dash-on')) apply(); return; }
-  if (D.talk || D.tab === 'chat' || !window.screenNow?.().visible || !screenNow().view.startsWith('main/')) return;
+  const screen = window.screenNow?.();
+  if (D.talk || D.tab === 'chat' || !screen?.visible || !screen.view.startsWith('main/')) return;
   if (++n % 2 === 0) render();
   if (n % 30 === 0) loadCost();
 }, 1000);

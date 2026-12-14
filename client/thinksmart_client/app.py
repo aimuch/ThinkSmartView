@@ -61,6 +61,7 @@ from .audio import OUT_RATE, Audio, load_wav
 from .device import BLANK_LEVELS, DARK_LUX, DIM_LEVEL, STATE_PATH, Keys, Screen, normalize_screen_off, proximity_status
 from .hub import Hub
 from .screen_state import ScreenState
+from .ring_state import Ring
 from .kws import Kws
 from .opus import Decoder, Encoder
 
@@ -398,7 +399,7 @@ class Client:
         self.held_volume = None       # a ring or a tone preview has the speaker: the device volume to put back
         self.alarms = alarms.Alarms()
         self.clock_ok = False         # the system clock is synchronised: alarms are judged
-        self.ring = None              # the ring going on: {'items', 'notes', 'started', 'volume', 'stop', 'task'}
+        self.ring = None              # current Ring owns the speaker until release completes
         self.preview = None           # task playing a ring tone from the settings
         level = cfg.get('alarm_volume', ALARM_VOLUME)
         if isinstance(level, bool) or not isinstance(level, (int, float)):
@@ -1659,7 +1660,7 @@ class Client:
         now = time.time()
         for src, item in have.items():
             # 还没到点的才撤（划掉了、改了时间）；响过的留给闹钟自己收拾，「再睡 10 分钟」还找得到它
-            if src not in want and (item.get('at') or 0) > now and not (self.ring and any(i['id'] == item['id'] for i in self.ring['items'])):
+            if src not in want and (item.get('at') or 0) > now and not (self.ring and any(i['id'] == item['id'] for i in self.ring.items)):
                 self.alarms.remove(item['id'])
                 changed = True
         for src, (fire, say, label) in want.items():
@@ -2680,7 +2681,7 @@ class Client:
         """喇叭这会儿该不该没声（混音那一处统一把关，audio.Audio.muted）。"""
         q = getattr(self, 'quiet', quiet.DEFAULT)
         ring = self.ring
-        alarm = bool(ring) and any(i.get('kind') != 'reminder' for i in ring['items'])
+        alarm = bool(ring) and any(i.get('kind') != 'reminder' for i in ring.items)
         call = getattr(self, 'intercom', None)
         talking = bool(call) and call.state == 'talking'
         if talking:
@@ -3682,15 +3683,16 @@ class Client:
         """A volume key. Key repeat fires every ~100 ms: one change at a time, each from the current
         volume. While an alarm rings only that ring is louder or quieter: the alarm volume setting and
         the device volume (put back when it stops) stay."""
-        if self.ring:
+        ring = self.ring
+        if ring:
             async with self.volume_lock:
-                if not self.ring:
+                if self.ring is not ring or not ring.accepting:
                     return
-                self.ring['volume'] = max(0, min(100, self.ring['volume'] + delta))
+                ring.volume = max(0, min(100, ring.volume + delta))
                 if self.held_volume is not None:
-                    await mcp.set_volume(self.ring['volume'])
+                    await mcp.set_volume(ring.volume)
                 # else the ring hasn't switched the speaker yet: it will, to this volume (_hold_speaker)
-            self.events.publish('volume', {'volume': self.ring['volume'], 'source': 'key', 'ring': True})
+            self.events.publish('volume', {'volume': ring.volume, 'source': 'key', 'ring': True})
             return
         async with self.volume_lock:   # read and write as one step, or two quick presses make one
             current = self.held_volume if self.held_volume is not None else await mcp.get_volume()
@@ -3839,7 +3841,9 @@ class Client:
             self.audio.muted = self._silenced()
             if self.airplay:
                 self.audio.airplay.target = target
-            if self.ring and self.ring is not paused_for:
+            if self.ring is None:
+                paused_for = None
+            elif self.ring.accepting and self.ring is not paused_for:
                 paused_for = self.ring
                 if self.bt.streaming():
                     log.info('alarm: asking the phone to pause')
@@ -3965,8 +3969,8 @@ class Client:
         ring = self.ring
         return {'synced': self.clock_ok, 'items': [self.alarms.view(i, now) for i in self.alarms.active()],
                 'missed': self.alarms.missed[::-1],
-                'ringing': ring and {'items': [self.alarms.view(i, now) for i in ring['items']],
-                                     'notes': ring['notes'], 'started': ring['started']},
+                'ringing': ring and {'items': [self.alarms.view(i, now) for i in ring.items],
+                                     'notes': ring.notes, 'started': ring.started},
                 'volume': self.alarm_volume, 'tone': self.alarm_tone, 'tones': alarms.TONES}
 
     # ---- 温柔叫醒（gentle.py，设计画布第 46 块） ----
@@ -4201,11 +4205,11 @@ class Client:
 
     async def delete_alarm(self, item_id):
         """Page or voice. A ringing entry stops ringing first."""
-        if self.ring and any(i['id'] == item_id for i in self.ring['items']):
-            if len(self.ring['items']) == 1:
+        if self.ring and any(i['id'] == item_id for i in self.ring.items):
+            if len(self.ring.items) == 1:
                 await self.stop_alarm()
             else:
-                self.ring['items'] = [i for i in self.ring['items'] if i['id'] != item_id]
+                self.ring.items = [i for i in self.ring.items if i['id'] != item_id]
         item = self.alarms.remove(item_id)
         self.publish_alarms()
         return item and self.alarms.view(item)
@@ -4213,10 +4217,14 @@ class Client:
     async def snooze_alarm(self, minutes=alarms.SNOOZE_MINUTES):
         """再睡: the entry ringing now, or rung in the last 15 minutes, rings again in `minutes`
         (hung on that entry: its repeat and words stay). [] when there is none."""
-        ringing = list(self.ring['items']) if self.ring else []
-        await self.stop_alarm()
-        found = self.alarms.snooze(minutes, ringing=ringing)
-        self.publish_alarms()
+        ring = self.ring
+        if ring:
+            ring.request_stop(minutes)
+            await asyncio.shield(ring.task)
+            found = ring.snoozed if ring.snooze_minutes == minutes else []
+        else:
+            found = self.alarms.snooze(minutes)
+            self.publish_alarms()
         return [self.alarms.view(i) for i in found]
 
     def clear_missed(self):
@@ -4304,31 +4312,29 @@ class Client:
         await self._gentle_tick(now)
         await self._focus_tick(now)
         await self._study_tick(now)
-        if self.ring and self.ring['closing']:
+        if self.ring and not self.ring.accepting:
             return   # the ring is ending: what is due now rings on its own once it has
         before = len(self.alarms.missed)
-        items, notes = self.alarms.take_due(now, self.ring['items'] if self.ring else ())
+        items, notes = self.alarms.take_due(now, self.ring.items if self.ring else ())
         if items and self.ring:
             # due while another rings: they ring together, and the ring lasts its full time from now
-            self.ring['items'] += items
-            self.ring['notes'] += notes
-            self.ring['fired'].update((i['id'], now) for i in items)
-            self.ring['joined'].append((time.monotonic(), all(i['kind'] == 'reminder' for i in items)))
+            self.ring.join(items, notes, now, time.monotonic())
             log.info('joined the ring: %s', [(i['id'], i['kind'], i['label']) for i in items])
             self.publish_alarms()
         elif items:
-            self.ring = {'items': items, 'notes': notes, 'started': now, 'volume': self.alarm_volume,
-                         'stop': asyncio.Event(), 'joined': [], 'fired': {}, 'closing': False}
-            self.ring['task'] = asyncio.create_task(self._ringing(self.ring))
+            self.ring = Ring(items, notes, now, self.alarm_volume)
+            self.ring.task = asyncio.create_task(self._ringing(self.ring))
         elif len(self.alarms.missed) != before:
             self.publish_alarms()
 
     async def _ringing(self, ring):
-        answered = False
-        log.info('ringing: %s%s', [(i['id'], i['kind'], i['label']) for i in ring['items']],
-                 f" ({'；'.join(ring['notes'])})" if ring['notes'] else '')
+        note = None
+        log.info('ringing: %s%s', [(i['id'], i['kind'], i['label']) for i in ring.items],
+                 f" ({'；'.join(ring.notes)})" if ring.notes else '')
         try:
             await self._stop_preview()
+            if not ring.accepting:
+                return
             if self.in_turn():
                 await self.abort()
             self.uploading = self.listen_after_reply = False
@@ -4336,20 +4342,22 @@ class Client:
             self.set_state('idle')
             self.screen.alarm(True)
             self.publish_alarms()
-            await self._hold_speaker(lambda: ring['volume'])
-            note = asyncio.create_task(self._speech('，'.join(ring['notes']))) if ring['notes'] else None
+            if not ring.accepting:
+                return
+            await self._hold_speaker(lambda: ring.volume)
+            if not ring.play():
+                return
+            note = asyncio.create_task(self._speech('，'.join(ring.notes))) if ring.notes else None
             clips, phrase, chime = {}, None, None
             start = time.monotonic()
-            end, reminder_end, round_over = start + alarms.RING_SECONDS, start + alarms.REMINDER_SECONDS, 0.0
-            while True:
+            round_over = 0.0
+            while ring.accepting:
                 now = time.monotonic()
-                for at, only_reminders in ring['joined']:   # each one that joined rings its full time too
-                    end = max(end, at + (alarms.REMINDER_SECONDS if only_reminders else alarms.RING_SECONDS))
-                    if only_reminders:
-                        reminder_end = max(reminder_end, at + alarms.REMINDER_SECONDS)
+                end = max(start, ring.last_alarm) + alarms.RING_SECONDS
+                reminder_end = max(start, ring.last_reminder) + alarms.REMINDER_SECONDS
                 # only reminders: the chime and their words a few times; an alarm or countdown among
                 # them: the tone over and over, up to RING_SECONDS
-                reminders = all(i['kind'] == 'reminder' for i in ring['items'])
+                reminders = all(i['kind'] == 'reminder' for i in ring.items)
                 if reminders and now >= reminder_end and now >= round_over:   # its words finished, not cut off
                     break
                 if not reminders and now >= end:
@@ -4359,7 +4367,7 @@ class Client:
                     if note and note.done():
                         words += self._clip_sound(note.result())   # once, in the first round it is ready for
                         note = None
-                    for item in ring['items']:
+                    for item in ring.items:
                         if item['kind'] == 'reminder' and item.get('clip'):
                             if item['id'] not in clips:
                                 clips[item['id']] = self._clip_sound(self.alarms.clip_path(item))
@@ -4374,23 +4382,40 @@ class Client:
                         sound = np.concatenate([phrase] + words)
                     self.audio.player.push(sound)
                 try:
-                    await asyncio.wait_for(ring['stop'].wait(), 0.1)
-                    answered = True
+                    await asyncio.wait_for(ring.stop.wait(), 0.1)
                     break
                 except asyncio.TimeoutError:
                     pass
-            if not answered:
+            if ring.accepting:
                 log.info('nobody stopped the ring in %.0f s: noted as missed', time.monotonic() - start)
         except Exception:
             # whoever awaits this (stop_alarm from the wake word) must not fail with it
             log.exception('the ring failed')
         finally:
-            ring['closing'] = True   # nothing joins any more: it would be finished without having rung
-            self.audio.player.trim(0)
-            self.screen.alarm(False)
-            await self._release_speaker()
-            self.alarms.finish(ring['items'], ring['started'], answered, fired=ring['fired'])
-            self.ring = None
+            ring.release()
+            if note:
+                note.cancel()
+                await asyncio.gather(note, return_exceptions=True)
+            try:
+                self.audio.player.trim(0)
+            except Exception:
+                log.exception('cannot drain ring audio')
+            try:
+                self.screen.alarm(False)
+            except Exception:
+                log.exception('cannot reset alarm display')
+            try:
+                await self._release_speaker()
+            except Exception:
+                log.exception('cannot restore speaker after ring')
+            try:
+                ring.snoozed = self.alarms.finish(ring.items, ring.started, ring.stop.is_set(),
+                                                  fired=ring.fired, snooze_minutes=ring.snooze_minutes)
+            except Exception:
+                log.exception('cannot save finished alarms')
+            finally:
+                ring.finish()
+                self.ring = None
             self.publish_alarms()
             self.set_state(self.state)
 
@@ -4412,8 +4437,8 @@ class Client:
         ring = self.ring
         if not ring:
             return False
-        ring['stop'].set()
-        await asyncio.shield(ring['task'])
+        ring.request_stop()
+        await asyncio.shield(ring.task)
         return True
 
     # ---- models (the hub's local-only /kiosk/llm endpoints) ----

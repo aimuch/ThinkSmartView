@@ -93,3 +93,109 @@ def test_bridge_starts_on_use_and_stops_a_while_after(monkeypatch):
         await asyncio.sleep(0.1)
         assert not state['active']
     asyncio.run(run())
+
+
+def test_concurrent_preview_and_shoot_start_only_one_reader(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    async def run():
+        cam = camera.Camera(lambda: 'normal')
+        entered, release, stopped = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        starts = []
+
+        async def hold():
+            entered.set()
+            await release.wait()
+
+        async def start(*args, **kwargs):
+            starts.append(args)
+            return SimpleNamespace(pid=1, returncode=None, terminate=stopped.set)
+
+        async def read(proc):
+            await stopped.wait()
+
+        monkeypatch.setattr(camera, 'STILL', tmp_path / 'still.jpg')
+        monkeypatch.setattr(camera, 'IDLE_STOP', 0)
+        monkeypatch.setattr(camera, 'bridge_hold', hold)
+        monkeypatch.setattr(camera, 'bridge_release', lambda: None)
+        monkeypatch.setattr(camera.asyncio, 'create_subprocess_exec', start)
+        monkeypatch.setattr(cam, '_read', read)
+        first = asyncio.create_task(cam.acquire())
+        await asyncio.wait_for(entered.wait(), 1)
+        second = asyncio.create_task(cam.acquire())
+        await asyncio.sleep(0)
+        assert cam.users == 2 and cam.phase == 'starting'
+        release.set()
+        await asyncio.gather(first, second)
+        assert len(starts) == 1 and cam.phase == 'running'
+        cam.release()
+        cam.release()
+        assert cam.phase == 'cooling'
+        await cam.acquire()
+        assert not stopped.is_set() and len(starts) == 1
+        cam.release()
+        await asyncio.wait_for(stopped.wait(), 1)
+        assert cam.phase == 'stopping' and not cam.bridge_held
+    asyncio.run(run())
+
+
+def test_cancelled_start_and_waiter_do_not_leak_camera_users(monkeypatch, tmp_path):
+    import asyncio
+
+    async def run():
+        entered = asyncio.Event()
+        cam = camera.Camera(lambda: 'normal')
+        bridge = {'users': 0, 'stopper': None, 'lock': None}
+        monkeypatch.setattr(camera, '_bridge', bridge)
+        monkeypatch.setattr(camera, 'STILL', tmp_path / 'still.jpg')
+
+        async def block(*args):
+            entered.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(camera, '_systemctl', block)
+        first = asyncio.create_task(cam.acquire())
+        await asyncio.wait_for(entered.wait(), 1)
+        waiting = asyncio.create_task(cam.acquire())
+        await asyncio.sleep(0)
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+        assert cam.users == 1 and cam.phase == 'starting'
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        assert cam.users == bridge['users'] == 0 and cam.phase == 'idle'
+    asyncio.run(run())
+
+
+def test_reacquire_during_bridge_shutdown_waits_for_restart(monkeypatch):
+    import asyncio
+
+    async def run():
+        stopping, resume = asyncio.Event(), asyncio.Event()
+        active = [True]
+        bridge = {'users': 0, 'stopper': None, 'lock': None}
+
+        async def systemctl(*args):
+            if 'stop' in args:
+                stopping.set()
+                await resume.wait()
+                active[0] = False
+            if 'start' in args:
+                active[0] = True
+            return 0, 'active' if active[0] else 'inactive'
+
+        monkeypatch.setattr(camera, '_bridge', bridge)
+        monkeypatch.setattr(camera, '_systemctl', systemctl)
+        monkeypatch.setattr(camera, 'BRIDGE_WARM', 0)
+        await camera.bridge_hold()
+        camera.bridge_release(0)
+        await asyncio.wait_for(stopping.wait(), 1)
+        opening = asyncio.create_task(camera.bridge_hold())
+        await asyncio.sleep(0)
+        assert not opening.done()
+        resume.set()
+        await asyncio.wait_for(opening, 1)
+        assert active[0] and bridge['users'] == 1
+        camera.bridge_release()
+    asyncio.run(run())

@@ -755,19 +755,37 @@ const handlers = {
 };
 
 
-// The stream must survive the client restarting (updates, crashes). EventSource reconnects by itself after a
-// dropped connection; in case it gives up (readyState CLOSED) or a half-open connection never delivers again,
-// reconnect ourselves when it closes, and when nothing (not even the client's 15 s ping) has arrived for 40 s.
-let events = null, eventsSeen = 0, eventsRetry = null;
+// 浏览器会自己重连 CONNECTING 的流。只有彻底关闭、半开超时或长时间暂停才替换实例。
+// 旧连接可能仍有已排队的事件。它们不能更新视图、重置新连接的看门狗或再次重连。
+const streamState = { phase: 'idle', source: null, seen: 0, retry: null };
 function connectEvents() {
-  clearTimeout(eventsRetry); eventsRetry = null;
-  if (events) events.close();
-  const es = events = new EventSource('/events?screen=v2');
-  eventsSeen = Date.now();
-  for (const [name, fn] of Object.entries(handlers)) es.addEventListener(name, e => { eventsSeen = Date.now(); fn(JSON.parse(e.data)); });
-  es.addEventListener('ping', () => { eventsSeen = Date.now(); });
+  const s = streamState;
+  clearTimeout(s.retry);
+  s.retry = null;
+  const old = s.source;
+  s.source = null;
+  old?.close();
+  s.phase = 'connecting';
+  s.seen = Date.now();
+  const es = s.source = new EventSource('/events?screen=v2');
+  const current = () => s.source === es && s.phase !== 'backoff';
+  const seen = () => { s.seen = Date.now(); s.phase = 'open'; };
+  for (const [name, fn] of Object.entries(handlers)) {
+    es.addEventListener(name, e => {
+      if (!current()) return;
+      seen();
+      fn(JSON.parse(e.data));
+    });
+  }
+  es.addEventListener('ping', () => { if (current()) seen(); });
   es.onerror = () => {
-    if (es === events && es.readyState === EventSource.CLOSED && !eventsRetry) eventsRetry = setTimeout(connectEvents, 3000);
+    if (!current()) return;
+    if (es.readyState !== EventSource.CLOSED) {
+      s.phase = 'connecting';
+      return;
+    }
+    s.phase = 'backoff';
+    s.retry = setTimeout(() => { if (s.source === es) connectEvents(); }, 3000);
   };
 }
 // 息屏时网页进程被暂停（idle-blanker 的 SIGSTOP）：醒来后这个计时器一下子跳过了很久，期间被丢掉的推送补不回来，
@@ -790,13 +808,13 @@ setInterval(() => {
   wakeTick = now;
   if (gap > 2500) {
     tick(); if (sb.shown) renderClock();
-    if (!DEMO && events && gap > 20000) { eventsTick = now; connectEvents(); }
+    if (streamState.source && gap > 20000) { eventsTick = now; connectEvents(); }
   }
 }, 500);
 setInterval(() => {
   const now = Date.now(), resumed = now - eventsTick > 30000;
   eventsTick = now;
-  if (!DEMO && events && (resumed || now - eventsSeen > 40000)) connectEvents();
+  if (streamState.source && (resumed || (streamState.phase !== 'backoff' && now - streamState.seen > 40000))) connectEvents();
 }, 10000);
 document.addEventListener('pointerdown', () => setDark(false), true);
 

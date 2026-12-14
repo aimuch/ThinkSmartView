@@ -175,3 +175,80 @@ def test_sizes_and_settings():
     assert ic.frame_size('') == (640, 360) and ic.frame_size('transpose=1') == (360, 640)
     assert ic.normalize({'auto_answer': 'yes'}) == {'auto_answer': False}
     assert ic.load_history([{'t': 1, 'caller': 'x'}, 'bad']) == [{'t': 1, 'caller': 'x'}]
+
+
+@pytest.mark.asyncio
+async def test_late_answer_failure_cannot_end_replacement(monkeypatch):
+    d = device('unused', monkeypatch)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_answer(call):
+        entered.set()
+        await release.wait()
+        raise ConnectionError('old peer')
+
+    d._answer = slow_answer
+    ring = {'type': 'ring', 'id': 'a'}
+    await d._event(ring)
+    await d._event(ring)
+    pending = asyncio.create_task(d.accept())
+    await asyncio.wait_for(entered.wait(), 1)
+    assert d.state == 'connecting'
+    await d._event({'type': 'hangup', 'id': 'a'})
+    old_timer = d.idle_timer
+    await d._event({'type': 'ring', 'id': 'b'})
+    assert old_timer.cancelled()
+    release.set()
+    await pending
+    await d._event(ring)
+    assert d.call['id'] == 'b' and d.state == 'ringing' and len(d.history) == 1
+    await d._event({'type': 'hangup', 'id': 'b'})
+
+
+@pytest.mark.asyncio
+async def test_hangup_releases_before_network_and_is_idempotent(monkeypatch):
+    def broken_save(history):
+        raise OSError('disk unavailable')
+    d = device('unused', monkeypatch, saved=broken_save)
+    entered, release = asyncio.Event(), asyncio.Event()
+    sent = []
+
+    async def delayed(kind, call_id):
+        sent.append((kind, call_id))
+        entered.set()
+        await release.wait()
+
+    d._post = delayed
+    await d._event({'type': 'ring', 'id': 'a'})
+    declining = asyncio.create_task(d.decline())
+    await asyncio.wait_for(entered.wait(), 1)
+    assert not d.active and d.call is None
+    await d.hangup()
+    await d._event({'type': 'ring', 'id': 'b'})
+    release.set()
+    await declining
+    assert sent == [('decline', 'a')] and d.call['id'] == 'b' and len(d.history) == 1
+    await d.hangup()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_or_failed_setup_releases_peer(monkeypatch):
+    d = device('unused', monkeypatch)
+    sent = []
+
+    async def post(kind, call_id):
+        sent.append((kind, call_id))
+    d._post = post
+    for error in (OSError, asyncio.CancelledError):
+        async def fail(call):
+            raise error
+        d._answer = fail
+        await d._event({'type':'ring', 'id':error.__name__})
+        if error == asyncio.CancelledError:
+            with pytest.raises(error):
+                await d.accept()
+        else:
+            await d.accept()
+        assert not d.active and d.call is None and d.state == 'ended'
+    assert sent == [('hangup','OSError'), ('hangup','CancelledError')]
+    assert d.actives == [True, False, True, False]

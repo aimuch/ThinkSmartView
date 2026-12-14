@@ -113,6 +113,32 @@ def device(page, folder):
         refreshClocks();
         return changed && fits;
     }''')
+    # 同一日程跨分钟只改文字。保留日期、焦点、滚动位置，跨过到期点才换列表。
+    assert page.evaluate("""() => {
+      const Real = Date, base = +new Real(2026,11,31,10,5,55);
+      const saved = {...ui};
+      let now = base;
+      try {
+        window.Date = class extends Real {
+          constructor(...args) { super(...(args.length ? args : [now])); }
+          static now() { return now; }
+        };
+        ui.alarms = {synced:true,items:[]};
+        ui.tasks = {tasks:[{days:'daily', time:'10:30', prompt:'测试日程'}]};
+        ui.broadcast = {}; ui.kids = null; ui.status = {};
+        dashRender();
+        const row = document.querySelector('#dNext .dp-event');
+        const link = document.querySelector('#dNext [data-schedule]');
+        link.focus();
+        if (!row.textContent.includes('25 分钟')) return false;
+        now += 10000; dashRender();
+        if (!row.isConnected || !row.textContent.includes('24 分钟') || document.activeElement !== link) return false;
+        now = +new Real(2026,11,31,10,30); dashRender();
+        return !row.isConnected && $('dNext').textContent.includes('明天');
+      } finally {
+        window.Date = Real; Object.assign(ui, saved); dashRender();
+      }
+    }""")
     page.tap('#dCal [data-month="1"]')
     page.wait_for_selector('#dCal [data-month="0"]')
     page.tap('#dNext [data-month="0"]')
@@ -155,6 +181,38 @@ def device(page, folder):
     page.wait_for_function("screenNow().view === 'vidOv'")
     page.goto(ORIGIN + '/?demo=idle&upd=both&still')
     page.wait_for_selector('#settings.on .set-pane.on[data-pane="system"]')
+    # 已关闭或已替换的 SSE 消息、心跳、错误不能修改新页面。
+    assert page.evaluate("""() => {
+      const original = window.EventSource;
+      let received = [];
+      handlers.check_stream = x => received.push(x);
+      window.EventSource = class extends EventTarget {
+        static CLOSED = 2;
+        close() { this.readyState = 2; }
+        send(value) { this.dispatchEvent(new MessageEvent('check_stream',{data:JSON.stringify(value)})); }
+      };
+      try {
+        connectEvents();
+        const old = streamState.source;
+        old.send(1);
+        old.onerror();
+        if (streamState.phase !== 'connecting' || streamState.retry) return false;
+        old.close(); old.onerror(); old.send(2);
+        const timer = streamState.retry;
+        old.onerror();
+        if (!timer || streamState.retry !== timer || streamState.phase !== 'backoff') return false;
+        connectEvents();
+        old.send(3); old.dispatchEvent(new Event('ping')); old.onerror();
+        if (streamState.retry || streamState.phase !== 'connecting') return false;
+        streamState.source.send(4);
+        return streamState.phase === 'open' && received.join() === '1,4';
+      } finally {
+        clearTimeout(streamState.retry);
+        streamState.source = null;
+        window.EventSource = original;
+        delete handlers.check_stream;
+      }
+    }""")
 
 
 def admin(page, folder):

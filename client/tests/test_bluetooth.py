@@ -11,6 +11,7 @@ import pytest
 
 import test_barge_in
 from thinksmart_client import bt
+from thinksmart_client.ring_state import Ring
 from thinksmart_client.audio import OUT_RATE, Background
 
 N = 960   # one 20 ms speaker callback
@@ -101,7 +102,7 @@ def test_target_follows_the_conversation_and_alarms():
     c.audio.player.trim(0)
     c.audio.player.pull(OUT_RATE)
     assert c.background_target() == 1.0
-    c.ring = {'items': []}
+    c.ring = Ring([{'kind': 'alarm'}], [], 0, 70)
     assert c.background_target() == 0.0
     c.ring = None
 
@@ -142,13 +143,13 @@ async def test_a_ring_pauses_the_phone_once():
     task = asyncio.create_task(c._bluetooth_loop())
     await asyncio.sleep(0.25)
     assert c.bt.paused == 0 and c.audio.background.target == 1.0
-    c.ring = {'items': []}
+    c.ring = Ring([{'kind': 'alarm'}], [], 0, 70)
     await asyncio.sleep(0.35)
     assert c.bt.paused == 1 and c.audio.background.target == 0.0
     c.ring = None
     await asyncio.sleep(0.15)
     assert c.audio.background.target == 1.0
-    c.ring = {'items': []}           # another ring: asked again
+    c.ring = Ring([{'kind': 'alarm'}], [], 0, 70)           # another ring: asked again
     await asyncio.sleep(0.25)
     assert c.bt.paused == 2
     task.cancel()

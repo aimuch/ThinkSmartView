@@ -56,3 +56,23 @@ function buildAgenda(ui, now) {
   }
   return { items, byDay, holiday, start, end };
 }
+
+// 两个月的索引只在输入变化、最近安排到点、跨日或时钟回拨时失效。
+// SSE 消息整批替换对象。时钟使用本地的下一天零点，兼容夏令时。
+function createAgendaCache() {
+  let keys, data, until, last;
+  return (ui, now) => {
+    const inputs = [ui.alarms?.items, ui.broadcast, ui.tasks, ui.calendar,
+      ui.status?.sleep?.enabled, ui.status?.sleep?.start, ui.status?.sleep?.end,
+      ui.kids?.enabled, ui.kids?.bedtime, now.getTimezoneOffset()];
+    const at = +now;
+    if (!data || at < last || at >= until || inputs.some((x, i) => x !== keys[i])) {
+      data = buildAgenda(ui, now);
+      const midnight = +new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      until = Math.min(midnight, data.items[0]?.at ?? Infinity);
+      keys = inputs;
+    }
+    last = at;
+    return data;
+  };
+}

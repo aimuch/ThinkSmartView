@@ -559,7 +559,7 @@ async def test_reminder_without_words_still_rings(tmp_path, monkeypatch):
     await asyncio.sleep(0.05)
     assert c.alarms.get(view['id'])['clip'] is False
     await ring_now(c)
-    assert c.ring and c.ring['items'][0]['label'] == '开会'
+    assert c.ring and c.ring.items[0]['label'] == '开会'
     await c.stop_alarm()
 
 
@@ -701,11 +701,11 @@ async def test_one_joining_a_ring_gets_its_full_time(tmp_path, monkeypatch):
     c.alarms.create('reminder', '喝水', seconds=60)
     c.alarms.create('reminder', '晾衣服', seconds=60.4)
     await ring_now(c)                                  # 喝水 rings (晾衣服 is 0.4 s later)
-    assert [i['label'] for i in c.ring['items']] == ['喝水']
+    assert [i['label'] for i in c.ring.items] == ['喝水']
     await asyncio.sleep(0.4)
     c.alarms.clock.go(0.4)
     await c._alarm_tick(c.alarms.clock())              # 晾衣服 joins 0.4 s in
-    assert [i['label'] for i in c.ring['items']] == ['喝水', '晾衣服']
+    assert [i['label'] for i in c.ring.items] == ['喝水', '晾衣服']
     await asyncio.sleep(0.4)                           # 0.8 s: past 喝水's 0.6 s, inside 晾衣服's
     assert c.ring is not None
     await asyncio.sleep(0.5)
@@ -743,7 +743,7 @@ async def test_joined_entry_rings_once_in_the_client(tmp_path, monkeypatch):
     await ring_now(c)
     c.alarms.clock.go(60)
     await c._alarm_tick(c.alarms.clock())               # the timer joins
-    assert len(c.ring['items']) == 2
+    assert len(c.ring.items) == 2
     await c.stop_alarm()
     c.alarms.clock.go(1)
     await c._alarm_tick(c.alarms.clock())
@@ -831,3 +831,110 @@ def test_workdays_follow_the_national_holiday_schedule():
     rule = {'type': 'workdays'}
     assert A.next_time(rule, '07:00', datetime.datetime(2026, 9, 30, 8, 0)) == datetime.datetime(2026, 10, 8, 7, 0)
     assert A.next_time(rule, '07:00', datetime.datetime(2026, 2, 13, 8, 0)) == datetime.datetime(2026, 2, 14, 7, 0)
+
+
+@pytest.mark.asyncio
+async def test_stop_seals_group_before_playback_task_resumes(tmp_path, monkeypatch):
+    from thinksmart_client.ring_state import Phase
+    sp = Speaker(monkeypatch)
+    c = make_client(tmp_path, monkeypatch)
+    first = c.alarms.create('alarm', seconds=60)
+    other = c.alarms.create('timer', seconds=61)
+    starting, resume = asyncio.Event(), asyncio.Event()
+    original = c._hold_speaker
+
+    async def delayed(level):
+        starting.set()
+        await resume.wait()
+        await original(level)
+
+    c._hold_speaker = delayed
+    c.alarms.clock.go(60)
+    await c._alarm_tick(c.alarms.clock())
+    await asyncio.wait_for(starting.wait(), 1)
+    ring = c.ring
+    assert ring.phase is Phase.STARTING
+    stop = asyncio.create_task(c.stop_alarm())
+    await asyncio.wait_for(ring.stop.wait(), 1)
+    assert ring.phase is Phase.STOPPING
+    c.alarms.clock.go(1)
+    await c._alarm_tick(c.alarms.clock())
+    assert ring.items == [first] and not ring.join([other], [], 0, 0)
+    resume.set()
+    assert await asyncio.wait_for(stop, 1)
+    assert ring.phase is Phase.FINISHED and c.ring is None and sp.volume == 40
+    assert c.alarms.active() == [other] and not c.alarms.missed
+    await c._alarm_tick(c.alarms.clock())
+    assert c.ring.items == [other]
+    await c.stop_alarm()
+
+
+@pytest.mark.asyncio
+async def test_first_snooze_survives_cancelled_waiter_and_competing_actions(tmp_path, monkeypatch):
+    from thinksmart_client.ring_state import Phase
+    sp = Speaker(monkeypatch)
+    c = make_client(tmp_path, monkeypatch)
+    item = c.alarms.create('alarm', seconds=60)
+    await ring_now(c)
+    ring = c.ring
+    assert ring.phase is Phase.PLAYING
+    async with c.volume_lock:
+        first = asyncio.create_task(c.snooze_alarm(8))
+        await asyncio.wait_for(ring.stop.wait(), 1)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        second = asyncio.create_task(c.snooze_alarm(20))
+        stop = asyncio.create_task(c.stop_alarm())
+        await asyncio.sleep(0)
+    assert await asyncio.wait_for(second, 1) == []
+    assert await stop and ring.phase is Phase.FINISHED
+    assert sp.volume == 40 and c.ring is None and not c.alarms.missed
+    restored = alarms.Alarms(tmp_path, c.alarms.clock)
+    restored.load()
+    assert restored.get(item['id'])['snooze'] == c.alarms.clock() + 8 * 60
+
+
+@pytest.mark.asyncio
+async def test_ring_cleanup_isolates_failures_and_cancels_late_speech(tmp_path, monkeypatch):
+    sp = Speaker(monkeypatch)
+    c = make_client(tmp_path, monkeypatch)
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def long_speech(_):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    def fail(*args):
+        raise OSError('test audio failure')
+
+    c._speech = long_speech
+    c.alarms.create('timer', seconds=60)
+    c.alarms.clock.go(60 + alarms.LATE + 1)
+    await c._alarm_tick(c.alarms.clock())
+    await asyncio.wait_for(started.wait(), 1)
+    monkeypatch.setattr(c.audio.player, 'trim', fail)
+    assert await asyncio.wait_for(c.stop_alarm(), 1)
+    assert cancelled.is_set() and not c.screen.ringing and c.ring is None
+    assert sp.volume == 40 and c.alarms.active() == []
+
+
+@pytest.mark.asyncio
+async def test_ring_save_error_does_not_block_next_alarm(tmp_path, monkeypatch):
+    sp = Speaker(monkeypatch)
+    c = make_client(tmp_path, monkeypatch)
+    c.alarms.create('alarm', seconds=60)
+    await ring_now(c)
+    with monkeypatch.context() as patch:
+        def fail():
+            raise OSError('test storage failure')
+        patch.setattr(c.alarms, 'save', fail)
+        await c.stop_alarm()
+    assert c.ring is None and sp.volume == 40
+    next_item = c.alarms.create('timer', seconds=60)
+    await ring_now(c)
+    assert c.ring.items == [next_item]
+    await c.stop_alarm()

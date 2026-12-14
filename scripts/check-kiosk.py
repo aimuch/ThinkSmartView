@@ -16,6 +16,9 @@ ORIGIN = 'http://127.0.0.1:8090'
 SHARE = Path('/usr/local/share/thinksmart-kiosk')
 TEST = r"""
 window.testErrors = [];
+addEventListener('pointerdown', e => {
+  if (e.isTrusted) window.webkit.messageHandlers.measure.postMessage(JSON.stringify({done:true,error:'有人操作，停止检查'}));
+}, true);
 addEventListener('error', e => testErrors.push(e.message));
 addEventListener('unhandledrejection', e => testErrors.push(String(e.reason)));
 addEventListener('load', async () => {
@@ -55,6 +58,10 @@ addEventListener('load', async () => {
     dashRender();
     await wait(1000);
     report({start:true, viewport:[innerWidth,innerHeight]});
+    if (window.profileAgenda) {
+      await window.profileAgenda({report,wait,assert,node});
+      return;
+    }
     for (let i=0; i<3; i++) {
       await tap('[data-dt="plan"]','body[data-dash="plan"] #dCal [data-day]');
       await tap('#dCal [data-day]:not(:disabled)', '#dCal [aria-pressed="true"]');
@@ -106,6 +113,39 @@ addEventListener('load', async () => {
 """
 
 
+PROFILE = r"""
+window.profileAgenda = async ({report, wait, assert, node}) => {
+  // 控制页面本地时间，固定在当日 10:05，保持系统时钟和正式进程不变。
+  const Clock = window.Date;
+  const origin = +new Clock(new Clock().setHours(10, 5, 36, 0));
+  const offset = origin - Clock.now();
+  window.Date = class extends Clock {
+    constructor(...args) { super(...(args.length ? args : [Clock.now() + offset])); }
+    static now() { return Clock.now() + offset; }
+  };
+  sb.last = Date.now();
+  ui.alarms = {...ui.alarms, items:[{kind:'timer', at:Date.now()/1000+271, label:'倒计时'}]};
+  dashTab('plan');
+  await wait(7500);
+  const panel = node('#dNext'), timer = node('#dTimers [data-left]');
+  let replaced=0, digits=0;
+  new MutationObserver(ms=>replaced+=ms.length).observe(panel,{childList:true});
+  new MutationObserver(ms=>digits+=ms.length).observe(timer,{characterData:true,subtree:true});
+  for(const phase of ['steady','minute']){
+    await wait(1100);
+    replaced=digits=0;
+    const before=panel.querySelector('.dp-event small').textContent;
+    report({sample:true,phase,second:new Date().getSeconds(),view:screenNow().view});
+    await wait(10000);
+    const after=panel.querySelector('.dp-event small').textContent;
+    report({sampleEnd:true,phase,replaced,digits,before,after,second:new Date().getSeconds(),view:screenNow().view});
+    assert(digits>=9 && (phase!=='minute'||before!==after),'stale timer or timeline');
+  }
+  report({done:true, errors:testErrors});
+};
+"""
+
+
 def processes():
     stats = {}
     for path in Path('/proc').glob('[0-9]*/stat'):
@@ -122,10 +162,12 @@ def main():
     with urlopen(ORIGIN + '/events', timeout=4) as res:
         res.readline()
         data = json.loads(res.readline()[6:])
-    if (data['status']['state'] != 'idle' or (data.get('media') or {}).get('playing')
+    if (data['status']['state'] != 'idle' or data['status'].get('uploading')
+            or (data.get('intercom') or {}).get('state') not in (None, 'idle', 'ended')
+            or (data.get('door') or {}).get('open') or (data.get('media') or {}).get('playing')
             or data['alarms'].get('ringing') or any(0 < it['at'] - time.time() < 60 for it in data['alarms']['items'])):
         raise SystemExit('设备忙，跳过测试')
-    print(data['version'], flush=True)
+    print('installed:', data['version'], flush=True)
     conf = {}
     for line in Path('/etc/thinksmart-kiosk.conf').read_text().splitlines():
         if line.startswith(('GPU=', 'WEBKIT_ENV=')):
@@ -156,7 +198,10 @@ def main():
     manager = WebKit2.UserContentManager()
     manager.register_script_message_handler('measure')
     manager.connect('script-message-received::measure', measure)
-    for script in [(SHARE / name).read_text() for name in ('keyboard.js', 'tapguard.js')] + [TEST]:
+    scripts = [(SHARE / name).read_text() for name in ('keyboard.js', 'tapguard.js')]
+    if os.environ.get('TSV_PROFILE') == '1':
+        scripts.append(PROFILE)
+    for script in scripts + [TEST]:
         manager.add_script(WebKit2.UserScript.new(script, WebKit2.UserContentInjectedFrames.TOP_FRAME,
                                                     WebKit2.UserScriptInjectionTime.START, None, None))
     view = WebKit2.WebView(web_context=WebKit2.WebContext.new_ephemeral(), user_content_manager=manager)

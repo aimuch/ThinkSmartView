@@ -304,12 +304,13 @@ class Alarms:
             item['at'] = (next_time(item['repeat'], item['time'], datetime.datetime.fromtimestamp(now)).timestamp()
                           if item['repeat'] else None)
 
-    def finish(self, items, started, answered, now=None, fired=None):
+    def finish(self, items, started, answered, now=None, fired=None, snooze_minutes=None):
         """A ring is over: stopped by the user (answered) or given up on after RING_SECONDS. fired:
         item id -> when it began ringing, for those that joined the ring after `started` (what came
         due up to that moment is what rang)."""
         now = self.clock() if now is None else now
         fired = fired or {}
+        snoozed = []
         for item in items:
             if item not in self.items:
                 continue   # deleted while it rang
@@ -317,8 +318,13 @@ class Alarms:
                 self._note_missed(item, due(item) or started, 'unanswered', now)
             self._advance(item, max(started, fired.get(item['id'], started)), now)
             item['rang'] = now
+            # Persist finish and snooze together, even if the HTTP caller has disconnected.
+            if snooze_minutes is not None:
+                item['snooze'] = now + snooze_minutes * 60
+                snoozed.append(item)
         self._purge(now)
         self.save()
+        return snoozed
 
     def snooze(self, minutes, now=None, ringing=()):
         """Hang a new ring time on the entry ringing now or rung within SNOOZE_WINDOW (the latest);
