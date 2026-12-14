@@ -5,7 +5,7 @@
 
 改这些地方之前先读对应的一节；新加一个会改这些状态的入口时，照「规矩」那几条检查一遍。
 
-更新于 2026-12-14，客户端 0.1.742，系统层 0.2.32。[运行状态索引](state-index.md)按设备界面、兼容页、客户端、系统层、网关、后台与讲题拆分，共 231 项，包含隐式状态、已有显式状态及它们之间的衔接。每项提供稳定 ID、源码锚点、典型路径和需要验证的约束。
+更新于 2026-12-14，客户端 0.1.743，系统层 0.2.32。[运行状态索引](state-index.md)按设备界面、兼容页、客户端、系统层、网关、后台与讲题拆分，共 235 项，包含隐式状态、已有显式状态及它们之间的衔接。每项提供稳定 ID、源码锚点、典型路径和需要验证的约束。
 
 ## 0.1.740 至 0.1.741 按风险与收益实施的顺序
 
@@ -31,6 +31,10 @@
 | `client.maintenance`、`client.auto-update`、`client.power` | `Maintenance` 在首次等待前确定操作。安装排队也占用设备，相同的电源操作共用检查，另一项被拒绝。夜间更新窗口为 03:30 至 04:30，不含结束时间。播放中或提醒临近时延后。成功提交才记住当天日期。 | `client/tests/test_power.py` 和 `test_transition_races.py` 覆盖请求取消、更新服务状态滞后、安装与电源交错、重复请求、失败恢复与重启后当日去重。 |
 | `system.recovery` | 更新器先持久化回滚标记，再恢复旧版本和链接。再次中断后沿原路径继续，保存终态后清理记录。记录冲突、损坏或缺少备份时保留现场，排查前不要手动删除待恢复文件。 | `system/update/test_thinksmart_update.py` 和 `test_system_layer.py` 模拟切换前后及旧版复检中断、异常记录与备份损坏。 |
 | `admin.replay`、`hub.replay` | [运行回看](runtime-replay.md)按小时联动历史数据。刷新失败保留上次结果，离开后晚到的请求不能改写新页面。 | 网关 `tests/core/test_health.py`、`tests/admin/test_admin.py` 和 `scripts/check-ui.py` 覆盖权限、小时边界、旧记录归属和页面交互。 |
+
+## 0.1.743 远程设备管理
+
+远程操作分三处维护。[网关](../server/main/xiaozhi-server/core/admin/device_actions.py)管理短时确认、队列和回执，[客户端](../client/thinksmart_client/remote_control.py)核对目标和占用，[后台](../server/main/xiaozhi-server/core/admin/static/ui/fleet.js)只显示已确认的进度。详见[操作与恢复](device-management.md)。客户端 `test_remote_control.py`、网关 `test_device_actions.py` 分别验证传输层两端，`scripts/check-ui.py` 验证跨设备切换和取消操作。
 
 ## 找到要改的入口
 

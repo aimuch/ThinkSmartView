@@ -113,6 +113,7 @@
 | client.door | door.py#Door | 按铃→查看→延长或关闭 | 超时释放画面 |
 | client.update | update.py#nightly_request | 发现→等待窗口→请求安装 | 忙时延后 |
 | client.maintenance | update.py#Maintenance | ready→queued 或 checking_power→halting | 安装和电源操作在第一次异步等待前互斥，排队也算忙 |
+| client.remote | remote_control.py#RemoteControl | 本机隧道心跳→核对设备及实例→检查占用→受理或拒绝 | 每个请求只执行一次，过期、换机和换进程失效，执行失败回报网关 |
 | client.backup | backup.py#DeviceBackup | 保存→请求恢复→应用 | 恢复需匹配目标 |
 | client.usb | usb.py#Usb | 切角色→挂载→导入→卸载 | 阻止同时导入 |
 | client.watch | kiosk_watch.py#Watch | 在线→无页面→宽限→重开 | 短暂断连不重启 |
@@ -197,6 +198,7 @@
 | hub.auth | admin/auth.py#SessionStore | 登录→有效→登出或过期 | 过期后重新鉴权 |
 | hub.presence | admin/presence.py#beat | 上线→心跳→离线 | 不能把缓存当作实时状态 |
 | hub.replay | admin/replay.py#project | 采集有界快照→逐小时汇总→匹配设备 | 当前心跳与历史活动分开，旧设备尾号冲突时不做归属推断 |
+| hub.control | admin/device_actions.py#DeviceActions | 确认→排队→下发→设备回执→完成或未知 | 确认绑定登录会话、动作与目标实例，关机只确认离线，重启需新的开机标识 |
 | hub.download | admin/model_download.py#start | 启动→下载→成功或失败 | 运行中避免重复启动 |
 | hub.backup | admin/backup.py#Backups | 待机→备份→完成或失败 | 失败后释放运行锁 |
 | hub.approval | admin/grokbot.py#GrokBotAdmin | 申请→等待→批准或失败 | 状态仅属于当前申请 |
@@ -242,7 +244,9 @@
 | admin.layout | ui/layout.js#openDrawer | 展开→抽屉→关闭 | 窄屏保持可返回入口 |
 | admin.agents | ui/agents.js#agentEdit | 列表→编辑→保存或取消 | 防止表单串项 |
 | admin.billing | ui/billing.js#costTab | 时间范围→请求→显示 | 结果对应当前筛选 |
-| admin.devices | ui/devices.js#DV_STATE | 选择设备→刷新→离线或恢复 | 区分旧快照和在线 |
+| admin.devices | ui/fleet.js#renderDeviceSettings | 搜索筛选→选中设备→查看健康或回看 | 设备切换不能带入前一台的操作结果，页面切换后停止刷新 |
+| admin.services | ui/devices.js#renderServices | 未测→检查单项或整组→通过、失败或跳过 | 未配置和关闭的服务不记作连接失败，单项可重试 |
+| admin.power | ui/fleet.js#confirmPower | 准备确认→取消、超时或提交→等待回应 | 设备名和标识同时可见，按取消或切换页面不提交 |
 | admin.family | ui/family.js#askDeleteDevice | 选择→确认→移除或保留 | 取消不改变设备 |
 | admin.commands | ui/intent.js#renderCommands | 选择→修改→保存 | 切设备保护未提交修改 |
 | admin.maintenance | ui/maintenance.js#renderUpdate | 检查→更新→等待重连 | 退出页面清理刷新 |
