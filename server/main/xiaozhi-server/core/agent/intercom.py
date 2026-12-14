@@ -16,11 +16,30 @@ MAX_SDP = 20000
 
 
 class Call:
+    # Claim transitions synchronously before any network await, including queued timeout callbacks.
+    transitions = {
+        "ringing": {"answer": "connecting", "timeout": "ended", "decline": "ended",
+                    "busy": "ended", "hangup": "ended"},
+        "connecting": {"delivered": "connected", "hangup": "ended", "failed": "ended"},
+        "connected": {"hangup": "ended"},
+        "ended": {},
+    }
+
+    def advance(self, event: str) -> bool:
+        target = self.transitions[self.state].get(event)
+        if not target:
+            return False
+        self.state = target
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+        return True
+
     def __init__(self, device: str, caller: str, login: str, offer: str, send):
         self.id = secrets.token_hex(6)
         self.device, self.caller, self.login, self.offer = device, caller, login, offer
         self.send = send                     # async: 给手机发一条消息
-        self.state = "ringing"               # ringing / connected / ended
+        self.state = "ringing"
         self.created = time.time()
         self.timer = None
 
@@ -63,17 +82,23 @@ class Intercom:
         call = self.calls.get(call_id)
         if not call or call.device != device or call.state == "ended":
             return False
-        if kind == "answer" and call.state == "ringing":
-            if not sdp or len(sdp) > MAX_SDP:
+        if kind == "answer":
+            if not isinstance(sdp, str) or not sdp or len(sdp) > MAX_SDP or not call.advance("answer"):
                 return False
-            call.state = "connected"
-            self._cancel_timer(call)
-            await call.send({"type": "answer", "sdp": sdp})
-        elif kind in ("decline", "busy", "hangup"):
-            await self._end(call, {"decline": "declined", "busy": "busy", "hangup": "hangup"}[kind], notify_device=False)
-        else:
+            try:
+                delivered = await asyncio.wait_for(call.send({"type": "answer", "sdp": sdp}), 8)
+                if delivered is not False:
+                    return call.advance("delivered")
+            except asyncio.CancelledError:
+                await self._end(call, "failed", notify_phone=False)
+                raise
+            except Exception:
+                pass  # Socket closed or timed out before the answer reached the phone.
+            await self._end(call, "failed", notify_phone=False)
             return False
-        return True
+        if kind in ("decline", "busy", "hangup"):
+            return await self._end(call, kind, notify_device=False)
+        return False
 
     # ---- 手机这边 ----
 
@@ -86,7 +111,7 @@ class Intercom:
             raise ValueError("这台设备正在通话")
         call = Call(device, caller, login, offer, send)
         self.calls[call.id] = call
-        await self._queue(device).put({"type": "ring", "id": call.id, "caller": caller, "sdp": offer})
+        self._queue(device).put_nowait({"type": "ring", "id": call.id, "caller": caller, "sdp": offer})
         call.timer = asyncio.get_running_loop().call_later(
             RING_SECONDS, lambda: asyncio.ensure_future(self._end(call, "timeout")))
         return call
@@ -98,26 +123,20 @@ class Intercom:
 
     # ---- 结束 ----
 
-    def _cancel_timer(self, call: Call):
-        if call.timer:
-            call.timer.cancel()
-            call.timer = None
-
     async def _end(self, call: Call, reason: str, notify_phone=True, notify_device=True):
-        if call.state == "ended":
-            return
         missed = call.state == "ringing"
-        call.state = "ended"
-        self._cancel_timer(call)
+        if not call.advance(reason):
+            return False
+        self.calls.pop(call.id, None)
         if notify_device:
-            await self._queue(call.device).put({"type": "hangup", "id": call.id,
-                                                "reason": "missed" if missed and reason in ("timeout", "hangup") else reason})
+            self._queue(call.device).put_nowait({"type": "hangup", "id": call.id,
+                "reason": "missed" if missed and reason in ("timeout", "hangup") else reason})
         if notify_phone:
             try:
-                await call.send({"type": "ended", "reason": reason})
+                await asyncio.wait_for(call.send({"type": "ended", "reason": "declined" if reason == "decline" else reason}), 8)
             except Exception:
                 pass
-        self.calls.pop(call.id, None)
+        return True
 
 
 def _decode(value: str) -> str:

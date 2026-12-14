@@ -3544,8 +3544,10 @@ class AdminHandler:
         call = None
 
         async def send(msg):
-            if not ws.closed:
-                await ws.send_json(msg)
+            if ws.closed:
+                return False
+            await ws.send_json(msg)
+            return True
         try:
             async for msg in ws:
                 if msg.type != web.WSMsgType.TEXT:

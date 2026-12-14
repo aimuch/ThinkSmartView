@@ -79,3 +79,73 @@ def test_only_tailscale_serve_requests_count():
     assert AdminHandler._from_tailnet(req("10.10.10.9", hdr)) == (None, None)      # 局域网伪造的头不认
     assert AdminHandler._from_tailnet(req("127.0.0.1", {})) == (None, None)
     assert AdminHandler._from_this_machine(req("127.0.0.1", hdr)) is False          # 转来的请求碰不到 /kiosk 接口
+
+
+def test_answer_vs_queued_timeout_and_hangup():
+    async def go():
+        hub = ic.Intercom()
+        hub.seen["dev"] = ic.time.time()
+        sending, release = asyncio.Event(), asyncio.Event()
+
+        async def send(_):
+            sending.set()
+            await release.wait()
+
+        call = await hub.start("dev", "a", "x", "offer", send)
+        pending = asyncio.create_task(hub.device_event("dev", call.id, "answer", "answer"))
+        await asyncio.wait_for(sending.wait(), 1)
+        assert call.state == "connecting" and call.timer is None
+        assert not await hub._end(call, "timeout")  # timer callback was already in the ready queue
+        assert not await hub.device_event("dev", call.id, "decline")
+        assert not await hub.device_event("dev", call.id, "answer", "answer")
+        await hub.phone_hangup(call.id)
+        replacement = await hub.start("dev", "b", "y", "offer", send)
+        release.set()
+        assert not await pending
+        assert hub.busy("dev") and list(hub.calls) == [replacement.id]
+        assert [e["type"] for e in await hub.wait("dev")] == ["ring", "hangup", "ring"]
+        await hub.phone_hangup(replacement.id)
+    run(go())
+
+
+@pytest.mark.parametrize("mode", ["raise", "closed", "cancel"])
+def test_failed_answer_releases_device(mode):
+    async def go():
+        hub = ic.Intercom()
+        hub.seen["dev"] = ic.time.time()
+
+        async def send(_):
+            if mode == "cancel":
+                raise asyncio.CancelledError
+            if mode == "raise":
+                raise ConnectionResetError
+            return False
+
+        call = await hub.start("dev", "a", "x", "offer", send)
+        action = hub.device_event("dev", call.id, "answer", "answer")
+        if mode == "cancel":
+            with pytest.raises(asyncio.CancelledError):
+                await action
+        else:
+            assert not await action
+        assert not hub.busy("dev") and not hub.calls and call.timer is None
+        assert [e["type"] for e in await hub.wait("dev")] == ["ring", "hangup"]
+    run(go())
+
+
+def test_connected_call_rejects_stale_events():
+    async def go():
+        hub = ic.Intercom()
+        hub.seen["dev"] = ic.time.time()
+
+        async def send(_):
+            pass
+
+        call = await hub.start("dev", "a", "x", "offer", send)
+        assert await hub.device_event("dev", call.id, "answer", "sdp")
+        assert not await hub._end(call, "timeout")
+        assert not await hub.device_event("dev", call.id, "busy")
+        assert call.state == "connected"
+        await asyncio.gather(hub.phone_hangup(call.id), hub.phone_hangup(call.id))
+        assert [e["type"] for e in await hub.wait("dev")] == ["ring", "hangup"]
+    run(go())

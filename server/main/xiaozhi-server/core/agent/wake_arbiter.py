@@ -5,7 +5,10 @@
 算同一声（比如那台设备慢了一点），直接 lose。都在内存里；设置存在 data/wake_arbiter.json。
 """
 import asyncio
+from dataclasses import dataclass, field
+from enum import Enum
 import json
+import math
 import os
 import threading
 import time
@@ -51,33 +54,74 @@ def save(enabled=None, window=None) -> dict:
     return d
 
 
+class Phase(Enum):
+    COLLECTING = "collecting"
+    DECIDED = "decided"
+    EXPIRED = "expired"
+
+
+@dataclass
+class Round:
+    deadline: float
+    t: float = field(default_factory=time.time)
+    phase: Phase = Phase.COLLECTING
+    claims: dict = field(default_factory=dict)
+    waiters: dict = field(default_factory=dict)
+    decided: asyncio.Event = field(default_factory=asyncio.Event)
+    winner: str = None
+    timer: asyncio.TimerHandle = None
+
+
 class Arbiter:
     def __init__(self):
-        self.round = None              # {"start", "claims": {device: score}, "decided": Event, "winner"}
+        self.round = None
         self.history = deque(maxlen=20)
 
     async def claim(self, device: str, score: float, window: float) -> dict:
         now = time.monotonic()
+        score = score if math.isfinite(score) else -200.0
         r = self.round
-        if r and r["decided"].is_set() and now - r["start"] > window + LATE:
-            r = None                   # 上一声早就结束了：这是新的一声
+        # 配置变更只影响下一轮。事件循环堵塞时，先结算已到期的轮次。
+        if r and now >= r.deadline:
+            self._decide(r)
+            if now > r.deadline + LATE:
+                r.phase = Phase.EXPIRED
+                r = None
         if r is None:
-            r = self.round = {"start": now, "claims": {}, "decided": asyncio.Event(), "winner": None, "t": time.time()}
-            asyncio.get_running_loop().call_later(window, self._decide, r)
-        if r["decided"].is_set():      # 窗口关了才到：同一声，慢了一步
-            if device == r["winner"]:
+            r = self.round = Round(now + window)
+            r.timer = asyncio.get_running_loop().call_later(window, self._decide, r)
+        if r.phase is Phase.DECIDED:
+            if device == r.winner:
                 return {"win": True, "winner": device}
-            r["claims"].setdefault(device, score)
-            return {"win": False, "winner": r["winner"], "late": True}
-        r["claims"][device] = max(score, r["claims"].get(device, -200))
+            r.claims.setdefault(device, score)
+            return {"win": False, "winner": r.winner, "late": True}
+        r.claims[device] = max(score, r.claims.get(device, -200))
+        r.waiters[device] = r.waiters.get(device, 0) + 1
         try:
-            await asyncio.wait_for(r["decided"].wait(), window + 1)
+            await asyncio.wait_for(r.decided.wait(), max(0., r.deadline - now) + 0.1)
+        except asyncio.CancelledError:
+            if r.phase is Phase.COLLECTING:
+                r.waiters[device] -= 1
+                if not r.waiters[device]:
+                    r.claims.pop(device)
+                if not r.claims:
+                    r.timer.cancel()
+                    r.phase = Phase.EXPIRED
+                    self.round = None
+            raise
         except asyncio.TimeoutError:
-            return {"win": True, "winner": device}
-        return {"win": r["winner"] == device, "winner": r["winner"]}
+            # 定时回调迟到时也只能选出一台，所有等待者共用同一次裁决。
+            self._decide(r)
+        return {"win": r.winner == device, "winner": r.winner}
 
     def _decide(self, r):
-        # 一样响时先报的那台（dict 保持插入顺序）
-        r["winner"] = max(r["claims"], key=lambda d: r["claims"][d]) if r["claims"] else None
-        r["decided"].set()
-        self.history.appendleft({"t": int(r["t"]), "winner": r["winner"], "claims": r["claims"]})   # 同一个 dict：慢一步的也记上
+        if r.phase is not Phase.COLLECTING:
+            return
+        if r.timer:
+            r.timer.cancel()
+            r.timer = None
+        # 相同音量先报先得。设备的最后一个等待者退出后才撤回该设备。
+        r.winner = max(r.claims, key=r.claims.get)
+        r.phase = Phase.DECIDED
+        r.decided.set()
+        self.history.appendleft({"t": int(r.t), "winner": r.winner, "claims": r.claims})
