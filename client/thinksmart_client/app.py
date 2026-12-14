@@ -54,6 +54,7 @@ import aiohttp
 import numpy as np
 
 from .listening import Listening, Phase as ListenPhase
+from .remote_control import RemoteControl
 from . import bg
 from . import backup, cn_workday, recurrence
 from . import airplay, alarms, appproxy, door, quiet, health, kiosk_shot, intercom, broadcast, bt, camera, hub_node, config, cook, perf, daily, focus, gentle, hub_album, kids, looks, study, usb, mcp, media, offline, photos, rotation, sleep, update, wake_verify, wake_words
@@ -3414,7 +3415,11 @@ class Client:
                 return {'ok': False, 'error': '请在响铃、通话或门口画面结束后更新'}
         return self.maintenance.submit(action, version, system)
 
-    async def power_off(self, *, reboot=False):
+    @cached_property
+    def remote_control(self):
+        return RemoteControl(self)
+
+    async def power_off(self, *, reboot=False, remote=False):
         # A second tap shares the result, including a refusal. HTTP cancellation cannot strand the cover.
         m = self.maintenance
         if m.phase in (update.Phase.CHECKING_POWER, update.Phase.HALTING) and m.reboot != reboot:
@@ -3427,10 +3432,10 @@ class Client:
             return {'ok': False, 'error': '已请求安装，更新完再操作'}
         m.reboot = reboot
         m.phase = update.Phase.CHECKING_POWER
-        m.power_task = asyncio.create_task(self._begin_halt())
+        m.power_task = asyncio.create_task(self._begin_halt(remote))
         return await asyncio.shield(m.power_task)
 
-    async def _begin_halt(self):
+    async def _begin_halt(self, remote=False):
         m = self.maintenance
         try:
             # Also check the units after a restart: the request may have been consumed
@@ -3442,6 +3447,8 @@ class Client:
                 return {'ok': False, 'error': '已请求安装，更新完再操作'}
             if self.ring or (self.intercom and self.intercom.active):
                 return {'ok': False, 'error': '请先结束响铃或通话'}
+            if remote and (self.remote_control.busy() or self.listening.phase == ListenPhase.OPENING):
+                return {'ok': False, 'error': '设备正在使用，请在空闲时重试'}
             self.powering_off = True
             self.events.publish('power', {'state': 'reboot' if m.reboot else 'off'})
             if self.hub.connected:
@@ -3489,6 +3496,9 @@ class Client:
             self.events.publish('power', {'state': 'failed'})
             action = '重启' if self.maintenance.reboot else '关机'
             self.events.publish('toast', {'kind': 'error', 'text': f'没能{action}，请稍后再试'})
+            if self.remote_control.power:
+                key, self.remote_control.power = self.remote_control.power, None
+                await self.remote_control.acknowledge(key, 'failed', f'没能{action}，请稍后再试')
 
     # ---- content cards (self.screen.show_card): rich messages in the conversation ----
 
@@ -3694,13 +3704,17 @@ class Client:
     # ---- reports (the hub's local-only /kiosk/reports endpoint) ----
 
     async def poll_reports(self, play=False):
+        started = time.monotonic()
         try:
             # version: 网关后台按这个心跳显示设备 待机/对话中/离线 和客户端版本
             data = await self._hub_http('/kiosk/reports', {'device': self.cfg['device_id'], 'version': __version__,
+                                                           'control': self.remote_control.capability,
                                                            'quiet': self.sleeping or self.dnd_active(), 'play': play})
         except Exception:
             return None
         self.hub_seen = time.monotonic()
+        if data.get('control'):
+            await self.remote_control.receive(data['control'], started)
         if data.get('screenshot'):   # 网关后台点了「截一张」（设计画布第 83 块）
             bg.spawn(self._send_screenshot(), name='screenshot')
         if data.get('admin'):

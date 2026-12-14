@@ -35,6 +35,7 @@ from core.admin import auth, backup, brand, catalog, config_store, connections, 
 from core.admin.grokbot import GrokBotAdmin
 from core.admin.status import _claude_version, collect_status
 from core import billing
+from core.admin.device_actions import DeviceActions
 from core.agent import album, chat_history, device_health, family, health, llm_router, media, photo_ask, reports
 from core.utils import local_voiceprint  # noqa: F401  导入时会初始化日志（asyncio.run），不能放到请求里再导入
 from core.agent.agent_session import ErrorKind
@@ -136,6 +137,7 @@ class AdminHandler:
         self._detail_cache = {}   # 设备天气详情页（/kiosk/weather）：只在内存里
         self.logger = logger
         self.grokbot = GrokBotAdmin(grokbot_credentials, logger=logger.bind(tag=TAG))
+        self.device_actions = DeviceActions()
 
     def register(self, app: web.Application) -> None:
         app.add_routes(
@@ -173,6 +175,9 @@ class AdminHandler:
                 web.get("/admin/api/devices", self.handle_devices),
                 # 设备健康上报、后台看屏幕（设计画布第 83 块，core/agent/device_health.py）
                 web.get("/admin/api/device-health", self.handle_device_health),
+                web.get("/admin/api/device-actions", self.handle_device_actions),
+                web.post("/admin/api/device-actions", self.handle_device_action),
+                web.post("/kiosk/device-action", self.handle_device_ack),
                 web.post("/admin/api/device-health/screenshot", self.handle_device_screenshot_request),
                 web.get("/admin/api/device-health/screenshot/{device}", self.handle_device_screenshot),
                 web.post("/kiosk/health", self.handle_kiosk_health),
@@ -444,7 +449,7 @@ class AdminHandler:
         """与登录页一起加载。版本更新后使用与页面匹配的脚本。"""
         name = request.match_info["name"]
         path = STATIC_DIR / "ui" / name
-        if name == "replay.css" and path.is_file():
+        if name in ("replay.css", "console.css") and path.is_file():
             return web.FileResponse(path, headers={**SECURITY_HEADERS, "Content-Type": "text/css"})
         if not re.fullmatch(r"[a-z-]+\.js", name) or not path.is_file():
             raise web.HTTPNotFound()
@@ -1632,6 +1637,7 @@ class AdminHandler:
         from core.utils.util import get_local_ip
         port = int((self.config.get("server") or {}).get("http_port", 8003))
         return self._json({"ok": True, "count": reports.count(device), "playing": playing,
+                           "control": self.device_actions.heartbeat(device, body.get("control")),
                            "admin": f"http://{get_local_ip()}:{port}/admin",
                            "screenshot": device_health.take_pending(device)})   # 后台点了「截一张」（设计画布第 83 块）
 
@@ -1670,6 +1676,38 @@ class AdminHandler:
         if not bytes(data[:8]) == b"\x89PNG\r\n\x1a\n":
             return self._error("不是 PNG", 400)
         await self._blocking(device_health.save_screenshot, device, bytes(data))
+        return self._json({"ok": True})
+
+    async def handle_device_actions(self, request: web.Request):
+        self._require_login(request)
+        devices = presence.snapshot(self._connected_ids())
+        for row in devices:
+            row.update(self.device_actions.view(row["device_id"]))
+        return self._json({"ok": True, "devices": devices})
+
+    async def handle_device_action(self, request: web.Request):
+        self._require_login(request)
+        origin = request.headers.get("Origin")
+        if ((origin and origin != f"{request.scheme}://{request.host}")
+                or request.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site")):
+            return self._error("请从当前网关后台发起操作", 403)
+        body = await self._read_json(request)
+        device = body.get("device")
+        if not isinstance(device, str) or len(device) > 128:
+            return self._error("请指定设备", 400)
+        try:
+            result = self.device_actions.request(device, body.get("action"), request.cookies[COOKIE_NAME],
+                                                 prepare=body.get("prepare") is True, token=body.get("token"))
+        except ValueError as e:
+            return self._error(str(e), 409)
+        return self._json({"ok": True, **result})
+
+    async def handle_device_ack(self, request: web.Request):
+        if not self._from_this_machine(request):
+            return self._error("仅限本机", 403)
+        body = await self._read_json(request)
+        if not self.device_actions.acknowledge(str(body.get("device") or ""), body):
+            return self._error("操作已失效", 409)
         return self._json({"ok": True})
 
     async def handle_device_health(self, request: web.Request):

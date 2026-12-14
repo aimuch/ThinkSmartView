@@ -1,0 +1,93 @@
+"""Gateway actions on a local tunnel. Subprocess and HTTP are both stubs."""
+import asyncio
+import time
+
+import pytest
+
+from test_power import make_client
+from thinksmart_client import update
+
+
+def fixture(monkeypatch, **kwargs):
+    c, ran, events = make_client(monkeypatch, **kwargs)
+    c.cfg.update(device_id='study-12345', hub_http='http://127.0.0.1:16688')
+    c.door = c.media = c.intercom = None
+    acks = []
+
+    async def reply(path, body):
+        assert path == '/kiosk/device-action'
+        acks.append(body)
+        return {'ok': True}
+
+    c._hub_http = reply
+    return c, ran, events, acks
+
+
+def command(c, action, **fields):
+    return {'device': c.cfg['device_id'], 'id': 'once', 'instance': c.remote_control.instance,
+            'action': action, 'ttl': 19, **fields}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('action,kind', [('shutdown', 'halt'), ('reboot', 'reboot')])
+async def test_control_once(monkeypatch, action, kind):
+    c, ran, _, acks = fixture(monkeypatch)
+    cmd = command(c, action)
+    await asyncio.gather(*(c.remote_control.receive(cmd, time.monotonic()) for _ in range(2)))
+    await asyncio.sleep(.03)
+    assert ran == [('sudo', '-n', 'systemctl', kind)]
+    assert [a['state'] for a in acks] == ['accepted']
+
+
+@pytest.mark.asyncio
+async def test_wrong_target_expired_unknown_and_busy(monkeypatch):
+    c, ran, _, acks = fixture(monkeypatch)
+    for field in ({'device': 'different'}, {'instance': 'previous'}):
+        await c.remote_control.receive(command(c, 'reboot', **field), time.monotonic())
+    assert not acks
+    await c.remote_control.receive(command(c, 'shutdown'), time.monotonic() - 30)
+    await c.remote_control.receive(command(c, 'arbitrary', id='2'), time.monotonic())
+    c.state = 'listening'
+    await c.remote_control.receive(command(c, 'reboot', id='3'), time.monotonic())
+    assert not ran and [a['state'] for a in acks] == ['failed'] * 3
+
+
+@pytest.mark.asyncio
+async def test_remote_busy_after_probe(monkeypatch):
+    c, ran, _, acks = fixture(monkeypatch, status={'job': {'state': 'testing'}})
+
+    async def probe():
+        c.state = 'thinking'
+        return False
+
+    c._update_running = probe
+    await c.remote_control.receive(command(c, 'reboot'), time.monotonic())
+    assert acks[0]['state'] == 'failed' and not ran and not c.powering_off
+
+
+@pytest.mark.asyncio
+async def test_failure_after_acceptance(monkeypatch):
+    c, _, _, acks = fixture(monkeypatch, rc=1)
+    await c.remote_control.receive(command(c, 'shutdown'), time.monotonic())
+    await asyncio.sleep(.04)
+    assert [a['state'] for a in acks] in (['failed'], ['accepted', 'failed'])
+    assert c.maintenance.phase == update.Phase.READY
+
+
+@pytest.mark.asyncio
+async def test_locate_and_check(monkeypatch):
+    c, ran, events, acks = fixture(monkeypatch)
+    monkeypatch.setattr(update, 'request', lambda *a: a[0] == 'check')
+    await c.remote_control.receive(command(c, 'locate'), time.monotonic())
+    await c.remote_control.receive(command(c, 'check', id='2'), time.monotonic())
+    assert '12345' in events[-1][1]['text']
+    assert [a['state'] for a in acks] == ['done'] * 2 and not ran
+
+
+@pytest.mark.asyncio
+async def test_remote_requires_local_transport(monkeypatch):
+    c, ran, _, acks = fixture(monkeypatch)
+    c.cfg['hub_http'] = 'http://gateway.invalid'
+    assert c.remote_control.capability is None
+    await c.remote_control.receive(command(c, 'reboot'), time.monotonic())
+    assert not ran and not acks
