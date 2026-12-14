@@ -304,6 +304,8 @@ def replay(page, folder):
         'devices':[]}))
     page.goto(ORIGIN + '/admin#replay')
     page.wait_for_selector('.rp-turn')
+    assert page.locator('#rp-focus[data-symbol=devices]').count() == 1
+    assert page.locator('#rp-mode[data-symbol=bars]').count() == 1
     assert page.locator('#rp-bars i').count() == 24
     page.set_viewport_size({'width': 1280, 'height': 1120})
     capture(page, 'replay', folder)
@@ -417,6 +419,10 @@ def fleet(page, folder):
     page.set_viewport_size({'width':390,'height':844})
     page.evaluate("saveUi({theme:'dark'})")
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    page.wait_for_function("""() => {
+        const nav=document.getElementById('nav'), b=nav.querySelector('.active').getBoundingClientRect();
+        return b.right <= nav.getBoundingClientRect().right+1 && b.left >= nav.getBoundingClientRect().left-1;
+    }""")
     if folder:
         page.screenshot(path=folder/'devices-mobile.png', full_page=True)
     page.tap('[data-act=reboot]')

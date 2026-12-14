@@ -23,7 +23,15 @@ html[data-width=xl] {--content-width:1440px}
 :is(.u-panel>.h,.dv-sec>.t,.acct-menu [data-m])[data-symbol]::before {margin-right:0}
 .acct-menu [data-m][data-symbol]::before {margin-right:8px}
 .chip[data-symbol]:before {height:.92em;width:.92em;margin-right:.25em}
-:is(#page,#drawer) select[data-symbol]:not([multiple]) {padding-inline-start:30px;background-image:var(--symbol);background-repeat:no-repeat;background-size:15px;background-position:9px center;max-width:100%}
+:is(#page,#drawer) select[data-symbol]:not([multiple],[size]) {
+  -webkit-appearance:none;appearance:none;
+  padding-inline:30px 26px;
+  background-image:var(--symbol),url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%238192aa' stroke-width='1.8' stroke-linecap='round' d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-size:15px,14px;background-position:9px center,right 7px center;
+}
+@media(forced-colors:active) {
+  :is(#page,#drawer) select[data-symbol]:not([multiple],[size]) {appearance:auto;background-image:none;padding-inline:6px}
+}
 @media(min-width:901px) {
   :root[data-side=rail] .side-tools {flex-direction:column}
   :root[data-side=rail] .side-tools #find-page {flex:none;width:36px}

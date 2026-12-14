@@ -373,6 +373,14 @@ function initFolds(root, solo) {
   }));
 }
 
+function revealActiveNav() {
+  const nav=$("nav"), active=nav.querySelector(".active");
+  if (!active || innerWidth>900) return;
+  const item=active.getBoundingClientRect(), box=nav.getBoundingClientRect();
+  if (item.right>box.right || item.left<box.left) nav.scrollLeft+=item.left-box.left-8;
+}
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(revealActiveNav).observe($("nav"));
+
 async function openPage(name, force) {
   if (!force && name === page.name) return;
   if (!force && !confirmLeave()) { history.replaceState(null, "", "#" + page.name); return; }
@@ -385,10 +393,7 @@ async function openPage(name, force) {
   const navName = name === "grokbot" ? "agents" : name;   // Grok Bot 页从「智能体」进去
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.page === navName));
   applyUi();  // 隐藏了的菜单项，正在看的那一页照样显示
-  if (innerWidth<=900) {
-    const active=$("nav").querySelector(".active");
-    if(active) $("nav").scrollLeft+=active.getBoundingClientRect().left-$("nav").getBoundingClientRect().left-8;
-  }
+  revealActiveNav();
   const root = $("page");
   if (!force) root.innerHTML = '<p class="muted">加载中…</p>';
   try { await PAGES[name](root); }
