@@ -447,3 +447,19 @@ def test_status_checks_packages_of_memory_module(tmp_path, monkeypatch):
     m = config_store.load_merged(custom_path=p)
     c = next(c for c in collect_status(m, m)["checks"] if c["name"] == "模块依赖")
     assert c["level"] == "error" and "mem0ai 缺少 mem0" in c["detail"]
+
+
+async def test_login_page_scripts(client):
+    """登录之前即须能加载全部脚本。启动脚本最后注册路由。"""
+    import re
+    page = await client.get('/admin')
+    assert page.status == 200
+    names = re.findall(r'<script defer src="(/admin/ui/[^"]+)"', await page.text())
+    assert len(set(names)) == len(names) and names[-1] == '/admin/ui/startup.js'
+    for name in names:
+        response = await client.get(name)
+        assert response.status == 200 and response.content_type == 'application/javascript'
+        assert response.headers['Cache-Control'] == 'no-store'
+        assert (await response.text()).startswith('"use strict";')
+    for name in ('unknown.js', 'index.html', 'admin_handler.py'):
+        assert (await client.get('/admin/ui/' + name)).status == 404

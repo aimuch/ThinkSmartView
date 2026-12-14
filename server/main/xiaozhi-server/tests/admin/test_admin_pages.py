@@ -1452,6 +1452,8 @@ def test_subtab_attribute_is_reserved_for_tabify():
     import re
     from pathlib import Path
     html = (Path(__file__).resolve().parents[2] / "core/admin/static/index.html").read_text(encoding="utf-8")
+    scripts = Path(__file__).resolve().parents[2] / "core/admin/static/ui"
+    html += "\n".join(path.read_text(encoding="utf-8") for path in scripts.glob("*.js"))
     start = html.index("function tabify(")
     body = html[start:html.index("\n}\n", start)]
     assert html.count('querySelectorAll("[data-tab]")') == body.count('querySelectorAll("[data-tab]")') >= 1   # 只有 tabify 里用

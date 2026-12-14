@@ -148,6 +148,7 @@ class AdminHandler:
                 web.post("/admin/api/logout", self.handle_logout),
                 web.post("/admin/api/password", self.handle_password),
                 web.get("/admin/favicon", self.handle_favicon),
+                web.get("/admin/ui/{name}", self.handle_ui_script),
                 web.get("/admin/logos/{name}", self.handle_logo),
                 web.get("/admin/api/brand", self.handle_brand),
                 web.post("/admin/api/brand", self.handle_brand_save),
@@ -437,6 +438,14 @@ class AdminHandler:
                 "host": request.host,
             }
         )
+
+    async def handle_ui_script(self, request: web.Request):
+        """与登录页一起加载。版本更新后使用与页面匹配的脚本。"""
+        name = request.match_info["name"]
+        path = STATIC_DIR / "ui" / name
+        if not re.fullmatch(r"[a-z-]+\.js", name) or not path.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={**SECURITY_HEADERS, "Content-Type": "application/javascript"})
 
     async def handle_favicon(self, request: web.Request):
         body, ctype = await self._blocking(brand.favicon, self.data_dir)

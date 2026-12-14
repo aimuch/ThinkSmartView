@@ -17,6 +17,10 @@ def respond(route):
         return route.fulfill(path=WEB / 'v2/index.html')
     if path == '/admin':
         return route.fulfill(path=ADMIN)
+    if path.startswith('/admin/ui/'):
+        file = (ADMIN.parent / path[len('/admin/'):]).resolve()
+        if file.parent == ADMIN.parent / 'ui' and file.is_file():
+            return route.fulfill(path=file)
     if path.startswith('/static/'):
         file = (WEB / path[8:]).resolve()
         if file.is_relative_to(WEB) and file.is_file():
