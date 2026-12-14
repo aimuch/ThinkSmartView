@@ -17,7 +17,7 @@ import datetime
 import re
 import secrets
 
-from . import cn_workday
+from .recurrence import on_day
 
 TIME = re.compile(r'^([01]\d|2[0-3]):([0-5]\d)$')
 DAYS = {'daily': '每天', 'workdays': '工作日', 'weekend': '周末和假日'}
@@ -131,17 +131,6 @@ def shift(hhmm, minutes):
     h, m = map(int, _time(hhmm).split(':'))
     total = (h * 60 + m + minutes) % (24 * 60)
     return f'{total // 60:02d}:{total % 60:02d}'
-
-
-def on_day(days, date):
-    weekday = date.isoweekday()
-    if isinstance(days, list):
-        return weekday in days
-    if days == 'workdays':      # 按国家放假安排：法定假日不算，调休上班的周末算
-        return cn_workday.is_workday(date)
-    if days == 'weekend':       # 休息日：周末和放假（调休上班的周末不算）
-        return not cn_workday.is_workday(date)
-    return days == 'daily'
 
 
 def about(hhmm):

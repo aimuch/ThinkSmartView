@@ -635,7 +635,7 @@ body.dash-on[data-state="listening"] .dash-ask .d-orb, body.dash-on[data-state="
 img.dm-cover { object-fit: cover; background: var(--card2); } .dm-cover.mu-nocv { background: linear-gradient(135deg, #ffd36b, #ff9ad5); }
 .dm-tx { min-width: 0; } .dm-tx b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dm-tx .dm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mu-prog { height: 4px; border-radius: 2px; background: var(--card2); overflow: hidden; } .mu-prog i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #8ff0ff, #8fa6ff); transition: width 1s linear; }
+.mu-prog { height: 4px; border-radius: 2px; background: var(--card2); overflow: hidden; } .mu-prog i { display: block; height: 100%; transform-origin: left; background: linear-gradient(90deg, #8ff0ff, #8fa6ff); }
 .dm-ctl { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .dm-ctl button { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: var(--card2); color: var(--ink2); font-size: 16px; }
 .dm-ctl button.pp, .mu-ctl button.pp { width: 56px; height: 56px; border-radius: 50%; background: linear-gradient(135deg, #8ff0ff, #8fa6ff); color: #081024; font-size: 18px; }
@@ -819,6 +819,9 @@ img.dm-cover { object-fit: cover; background: var(--card2); } .dm-cover.mu-nocv 
 #dPlanLists .d-bar { flex: none; }
 .d-tl { flex: none; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 14px; border-radius: 16px; background: var(--card2); font-size: 17px; color: var(--ink); min-width: 0; }
 .d-tl b { font-size: 20px; font-variant-numeric: tabular-nums; min-width: 62px; }
+/* WebKitGTK 上每秒变的数字单独布局和合成，避免整张日程卡片参与重绘。 */
+#dTimers [data-left], #timerText { display: inline-block; contain: strict; transform: translateZ(0); flex: none;
+  width: var(--clock-width, 6ch); height: 1.4em; line-height: 1.4; white-space: nowrap; }
 .d-tl span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .d-tl em { font-style: normal; font-size: 14px; color: var(--ink3); white-space: nowrap; flex: 1; }
 .d-tl i { font-style: normal; margin-left: auto; flex: none; padding: 3px 10px; border-radius: 999px; font-size: 13px; color: var(--accent-text, var(--accent2)); background: var(--card); border: 1px solid var(--line); }

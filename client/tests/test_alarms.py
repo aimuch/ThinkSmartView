@@ -95,7 +95,7 @@ def test_repeats():
 def test_next_workday_after_long_holiday(monkeypatch):
     after = datetime.datetime(2026, 9, 30, 7)
     back = datetime.datetime(2026, 10, 9, 7)
-    monkeypatch.setattr(alarms.cn_workday, 'is_workday', lambda date: date >= back.date())
+    monkeypatch.setattr(alarms.recurrence.cn_workday, 'is_workday', lambda date: date >= back.date())
     assert alarms.next_time({'type': 'workdays'}, '07:00', after) == back
 
 

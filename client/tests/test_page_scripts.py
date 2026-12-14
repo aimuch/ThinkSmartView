@@ -23,7 +23,9 @@ def page_scripts():
 @pytest.mark.skipif(not shutil.which('node'), reason='node not installed')
 def test_scripts_parse_together(tmp_path):
     files = page_scripts()
-    assert [f.name for f in files] == ['saver.js', 'app.js', 'home.js', 'work.js', 'pack.js', 'wf.js',
+    assert [f.name for f in files] == ['saver.js', 'app.js', 'device-settings.js', 'media.js', 'appearance.js',
+                                        'camera.js', 'schedule.js', 'network.js', 'settings.js', 'demo.js',
+                                        'home.js', 'work.js', 'pack.js', 'wf.js',
                                         'find-settings.js', 'agenda.js', 'dash.js', 'screen.js']
     both = tmp_path / 'page.js'
     both.write_text('\n;\n'.join(f.read_text() for f in files))

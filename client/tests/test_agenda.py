@@ -1,46 +1,82 @@
-"""用固定本地时间跑网页的日程计算，覆盖跨年、调休、月末和贪睡。"""
+"""同一批输入走设备实际调度、传给页面的 JSON 和浏览器的预览。"""
+import datetime as dt
+import json
 import pathlib
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 import pytest
+
+import test_barge_in  # noqa: F401  沿用客户端测试的音频替身
+from thinksmart_client import alarms, app, broadcast, recurrence
 
 V2 = pathlib.Path(__file__).resolve().parents[1] / 'web' / 'v2'
 
 
-@pytest.mark.skipif(not shutil.which('node'), reason='node not installed')
-def test_agenda_projection():
+def preview(ui, now):
+    if not shutil.which('node'):
+        pytest.skip('node not installed')
     script = (V2 / 'agenda.js').read_text() + r"""
-const assert = require('node:assert/strict');
 const DAYS_TEXT = { workdays: '工作日', weekend: '周末', daily: '每天' };
-const now = new Date(2026, 11, 31, 10);
-const at = (day, hour) => new Date(2026, 11, day, hour).getTime() / 1000;
-const ui = {
-  today: { holidays: { '2027-01': { 1: {off:true}, 2: {off:false} } } },
-  alarms: {items: [
-    {kind:'timer', at:at(31,11), label:'timer'},
-    {kind:'alarm', at:at(31,11), label:'snooze', rule:{type:'daily'}, time:'07:00', scheduled_at:at(32,7)},
-    {kind:'alarm', at:at(31,12), label:'month', rule:{type:'monthly',day:31}, time:'12:00', scheduled_at:at(31,12)},
-    {kind:'alarm', at:at(33,8), label:'work', rule:{type:'workdays'}, time:'08:00', scheduled_at:at(33,8)},
-    {kind:'reminder', at:at(34,9), label:'weekly', rule:{type:'weekly',days:[7]}, time:'09:00', scheduled_at:at(34,9)}
-  ]},
-  tasks: {tasks:[{days:'once',time:'11:00',prompt:'today'}, {days:'once',time:'08:00',prompt:'tomorrow'},
-    {days:'weekend',time:'18:00',prompt:'rest'}]},
-  broadcast:{items:[{on:true,days:'workdays',time:'07:00'}, {on:true,days:[5],time:'19:00'}, {on:false,days:'daily',time:'14:00'}]}
-};
+const {ui, now} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 const original = JSON.stringify(ui);
-const data = buildAgenda(ui, now);
-assert.equal(JSON.stringify(ui), original);
-assert.equal(+data.end, +new Date(2027,1,1));
-const day = n => data.byDay.get(at(n,0)*1000).map(x => x.title);
-assert.deepEqual(day(31), ['snooze','today','month']);
-assert.deepEqual(day(32), ['snooze','tomorrow','rest','晚间播报']);
-assert.deepEqual(day(33), ['snooze','早安播报','work']);
-assert.deepEqual(day(34), ['snooze','weekly','rest']);
-assert.equal(data.items.filter(x=>x.title==='month').length, 2);
-assert.equal(data.items.filter(x=>x.sub==='只一次').length, 2);
-const feb = buildAgenda(ui, new Date(2027,0,31,11));
-assert.deepEqual(feb.items.filter(x=>x.title==='month').map(x=>x.at.getDate()), [31,28]);
-assert.deepEqual(buildAgenda({},now).items, []);
+const data = buildAgenda(ui, new Date(now * 1000));
+require('node:assert/strict').equal(JSON.stringify(ui), original);
+console.log(JSON.stringify(data.items.map(x => [x.at.getTime()/1000, x.title])));
 """
-    subprocess.run(['node', '-e', script], check=True)
+    result = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True,
+                            input=json.dumps({'ui': ui, 'now': now.timestamp()}))
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize('first', [dt.date(2026, 12, 1), dt.date(2026, 2, 1), dt.date(2028, 1, 1)])
+def test_preview_matches_device(first, tmp_path):
+    now = dt.datetime.combine(first, dt.time(8))
+    clock = alarms.Alarms(tmp_path, clock=now.timestamp)
+    expected = []
+    end = (first.replace(day=28) + dt.timedelta(days=4)).replace(day=28) + dt.timedelta(days=4)
+    end = dt.datetime.combine(end.replace(day=1), dt.time())
+    for rule in ({'type': 'daily'}, {'type': 'monthly', 'day': 31},
+                 {'type': 'weekly', 'days': [2, 7]}, {'type': 'workdays'}):
+        clock.create('alarm', rule['type'], time='07:00', repeat=rule)
+        at = alarms.next_time(rule, '07:00', now)
+        while at < end:
+            expected.append([at.timestamp(), rule['type']])
+            at = alarms.next_time(rule, '07:00', at)
+    clock.create('timer', 'timer', minutes=15)
+    items = [{'id': str(i), 'time': time, 'days': days, 'on': True, 'what': ['weather'], 'say': ''}
+             for i, (time, days) in enumerate([('09:00', 'workdays'), ('19:00', [5]), ('13:00', 'weekend')])]
+    c = SimpleNamespace(broadcast={'items': items}, home=None, cfg={'tasks': [
+        {'id': 'late', 'time': '08:30', 'days': 'once', 'prompt': 'today'},
+        {'id': 'early', 'time': '07:30', 'days': 'once', 'prompt': 'tomorrow'},
+        {'id': 'rest', 'time': '18:30', 'days': 'weekend', 'prompt': 'rest'}]}, broadcast_fired=set())
+    day = now
+    while day < end:
+        for hour in [9, 13, 19]:
+            for item, _, at in broadcast.due(c.broadcast, day.replace(hour=hour), set()):
+                expected.append([at.timestamp(), broadcast.label(item['time'])])
+        for task, _, at in app.Client._due_tasks(c, day.replace(hour=18, minute=30)):
+            expected.append([at.timestamp(), task['prompt']])
+        day += dt.timedelta(days=1)
+    expected += [[now.replace(minute=30).timestamp(), 'today'],
+                 [(now + dt.timedelta(hours=23, minutes=30)).timestamp(), 'tomorrow']]
+    ui = {'alarms': {'items': [clock.view(i) for i in clock.active()]},
+          'broadcast': app.Client.broadcast_view(c), 'tasks': app.Client.tasks_view(c),
+          'calendar': recurrence.calendar_view(first)}
+    assert sorted(preview(ui, now)) == sorted(expected)
+
+
+def test_snooze_and_tomorrow_briefing(tmp_path):
+    now = dt.datetime(2026, 12, 31, 10)
+    clock = alarms.Alarms(tmp_path, clock=now.timestamp)
+    normal = clock.create('alarm', '散步', time='18:00', repeat={'type': 'daily'})
+    normal['snooze'] = now.replace(hour=11).timestamp()
+    c = SimpleNamespace(alarms=clock)
+    assert app.Client._reminders_today(c, now) == ['11:00 散步', '18:00 散步']
+    assert app.Client._reminders_today(c, now, dt.date(2027, 1, 1)) == ['18:00 散步']
+    ui = {'alarms': {'items': [clock.view(normal)]},
+          'calendar': recurrence.calendar_view(now.date().replace(day=1))}
+    assert preview(ui, now)[:3] == [[normal['snooze'], '散步'], [normal['at'], '散步'],
+                                   [(now + dt.timedelta(hours=32)).timestamp(), '散步']]
+    assert preview({}, now) == []

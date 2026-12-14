@@ -45,7 +45,7 @@
 | 定时任务、主动告警、翻译模式 | `client/thinksmart_client/app.py` | 「每天早上七点告诉我要不要带伞」；米家漏水告警；「帮我们中英互译」 |
 | 家人声音、断网兜底 | `server/…/core/utils/local_voiceprint.py`、`client/thinksmart_client/offline.py` | 设置 →「家人声音」录名字和三句话；网关连不上时也能调音量、报时、开关灯 |
 | 网关后台界面 | `server/…/core/admin/static/index.html` | 侧栏底部一张卡片：设备状态图标（颜色就是状态，连不上换成警告圈）+ 退出登录、心跳时间、账号菜单、三段主题切换；账号菜单 →「界面」：主题、宽度、侧栏、菜单顺序；表格可排序、拖列、调列宽、拖行 |
-| 设备设置页 | `client/web/v2/`（`app.js` 的 `SET_GROUPS`） | 左边侧边栏 4 组 11 类：设备（屏幕和声音、外观、网络、系统）、日常（闹钟和作息、家居、生活）、家人（家人、孩子和学习）、智能（语音、智能体）；右边只显示这一类的卡片。侧边栏能收起成只剩图标，横屏能拖动调宽。加一类只改配置、加一页卡片。孩子和学习有「学一学」和最近 7 天，家人有留言，语音能选这台设备回答的声音（网关 `/kiosk/voice`），智能体列出每个模型的称呼 |
+| 设备设置页 | `client/web/v2/`（`settings.js` 的 `SET_GROUPS`） | 左边侧边栏 4 组 11 类：设备（屏幕和声音、外观、网络、系统）、日常（闹钟和作息、家居、生活）、家人（家人、孩子和学习）、智能（语音、智能体）；右边只显示这一类的卡片。侧边栏能收起成只剩图标，横屏能拖动调宽。加一类只改配置、加一页卡片。孩子和学习有「学一学」和最近 7 天，家人有留言，语音能选这台设备回答的声音（网关 `/kiosk/voice`），智能体列出每个模型的称呼 |
 | 设备性能页 | `client/thinksmart_client/perf.py` | 设置 →「系统」第一张卡片是小结，点「详细」或说「设备温度多少」：每核占用/频率/温度、GPU、内存、存储、网速、最占资源的进程（进程名翻译成「屏幕浏览器」「摄像头画面」等）；只在打开时每 2 秒读一次 /proc 和 /sys |
 | 后台登录、状态、工作原理 | `server/…/core/admin/`（`brand.py`、`presence.py`） | 登录页可保持登录 30 天；账号菜单里改密码、退出登录、改名称和图标（麦穗、表情或上传图片，浏览器标签图标跟着换）、填自己的仓库链接；状态页按设备心跳显示待机/对话中/离线，有 24 小时对话量、今天的费用、拓扑；工作原理画成六步路径 |
 | DSH（DeepSeek Harness） | `server/…/core/agent/dsh_session.py`、`core/providers/llm/dsh_cli/` | 后台「大模型 → 本地 CLI 与智能体」选 DSH：用 DeepSeek 的 Key，在网关上读文件、做事；说「嗨 DSH」叫它。网关上要装 `@deepseek-ai/dsh` 和 Node 24 |
@@ -54,7 +54,7 @@
 | 看图模型 12 家 | `server/…/core/agent/photo_ask.py` | DeepSeek V4.1 Flash（沿用大模型的 Key）、智谱、千问、豆包、Kimi、阶跃、硅基流动、OpenAI、Gemini、Claude、Ollama、自定义 |
 | 本地和局域网服务 | `server/…/core/admin/` | Ollama、LM Studio 等可「读取模型列表」；语音识别和合成可接局域网里的 OpenAI 兼容服务（Speaches、Kokoro-FastAPI） |
 | 首页常用设备 | `client/web/v2/home.js` | 家居页长按磁贴放到首页，首页轻点开关；叫醒时家居页自动收起 |
-| 没网时换 Wi‑Fi、USB 线直连 | `client/web/v2/app.js`、`system/usbnet/` | 没连上网络时首页顶部提示「换 Wi‑Fi」；USB 线接电脑，电脑自动拿到 172.16.42.x，`ssh ubuntu@172.16.42.1` |
+| 没网时换 Wi‑Fi、USB 线直连 | `client/web/v2/network.js`、`system/usbnet/` | 没连上网络时首页顶部提示「换 Wi‑Fi」；USB 线接电脑，电脑自动拿到 172.16.42.x，`ssh ubuntu@172.16.42.1` |
 | 工作台、智能中枢蓝牙灯 | `server/…/core/integrations/`、`plugins_func/functions/integrations.py`，`client/web/v2/work.js` | 接家里另外几个项目（设计画布第 38、39 块），都是后台「意图识别 › 插件」里的插件，能按设备开关（设备自己的设置 › 智能体 › 接入的服务 也能开关这台的四个）：**智能中枢**（[SmartHub](https://github.com/aimuch/SmartHub) 的蓝牙灯和可调电源，填它的访问令牌）、**机柜状态**（rack-screen 用的 Prometheus，选填 rack-screen 令牌）、**仓库同步**（repo-manager）、**桌面**（Mac 上的 [DeskHub](https://github.com/aimuch/DeskHub) App 0.4.4 起，设置 › 小麦网关 里填网关地址和同一串连接口令）。设备顶栏的工作台按钮：切显示器输入源、AI 用量、电脑上的提醒事项、主机状态、同步结果；家居页最上面是蓝牙灯；首页和仪表盘可加摘要；主动告警可加机柜。语音：「补光灯调到 4300K」「服务器都正常吗」「仓库同步怎么样」「显示器切到 Windows」「Claude 额度还剩多少」 |
 | 语音识别调优 | 服务器的 `data/.config.yaml` | X-ASR 精度版、整句识别（不按停顿分段）；对比方法和结果见 [scripts/asr-eval/](scripts/asr-eval/README.md) |
 

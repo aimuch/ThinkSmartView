@@ -24,6 +24,7 @@ const WD = ['日', '一', '二', '三', '四', '五', '六'];
 function setTab(t) {
   D.tab = t;
   apply();
+  refreshClocks();
   // 先把页签和那一页换过来画出去，内容（没变的不动）下一帧再补：点下去到看见换页少 50 多毫秒
   requestAnimationFrame(() => setTimeout(() => { if (D.tab === t) { render(); loadCost(); } }, 0));
 }
@@ -298,7 +299,7 @@ roomWidth();
 // 月历只在进入日程、数据变化、跨分钟时重新推算。选日期只读索引。
 let projection;
 function agenda(now) {
-  const keys = [Math.floor(+now / 60000), ui.alarms.items, ui.broadcast, ui.tasks, ui.today,
+  const keys = [Math.floor(+now / 60000), ui.alarms.items, ui.broadcast, ui.tasks, ui.today, ui.calendar,
     ui.status?.sleep?.enabled, ui.status?.sleep?.start, ui.status?.sleep?.end, ui.kids?.enabled, ui.kids?.bedtime];
   if (!projection || keys.some((k, i) => k !== projection.keys[i])) {
     const data = buildAgenda(ui, now);
@@ -361,8 +362,15 @@ function timeline(now, data) {
 }
 function plan() {
   const now = new Date(), data = agenda(now);
-  if (data !== D.calendar || D.selected !== D.day || D.displayedMonth !== D.month || D.synced !== ui.alarms.synced) {
-    calendar(now, data);
+  const changed = data !== D.calendar || D.displayedMonth !== D.month;
+  if (changed || D.selected !== D.day || D.synced !== ui.alarms.synced) {
+    if (changed) calendar(now, data);
+    else if (D.selected !== D.day) {
+      for (const el of $('dCal').querySelectorAll('[data-day]')) {
+        const selected = +el.dataset.day === D.day;
+        if (selected !== (el.getAttribute('aria-pressed') === 'true')) el.setAttribute('aria-pressed', String(selected));
+      }
+    }
     timeline(now, data);
     D.calendar = data;
     D.selected = D.day;
@@ -420,7 +428,17 @@ function render() {
   apply();
   if (!on() || D.talk || D.tab === 'chat') return;
   ask();
-  if (D.tab === 'home') home();
+  if (D.tab === 'home') {
+    home();
+    // 在首页空闲时准备第一次月历，避免用户首次进入日程时先看到空面板。
+    if (!D.calendar && !D.preparing && !document.hidden) {
+      D.preparing = true;
+      setTimeout(() => {
+        D.preparing = false;
+        if (on() && !D.talk && D.tab === 'home' && !D.calendar && activePanel() === 'home') plan();
+      }, 600);
+    }
+  }
   if (D.tab === 'smart') smart();
   if (D.tab === 'plan') plan();
   if (D.tab === 'tools') apps();
@@ -493,6 +511,7 @@ $('dash').addEventListener('click', e => {
   if (dy || month) {
     if (month) D.month = Number(month.dataset.month);
     D.day = dy && D.day !== +dy.dataset.day ? +dy.dataset.day : null;
+    if (D.day) D.month = new Date(D.day).getMonth() === new Date().getMonth() ? 0 : 1;
     $('dNext').scrollTop = 0;
     return plan();
   }

@@ -18,7 +18,6 @@ down): under CATCH_UP it rings once, saying which one was missed; older is only 
 Saved on every change (create, delete, snooze, rung) with a temporary file, fsync and rename: the
 device is often unplugged without shutting down, and a file written in place has come back as zeros.
 """
-import calendar
 import datetime
 import json
 import logging
@@ -29,7 +28,7 @@ import time
 
 import numpy as np
 
-from . import cn_workday, opus
+from . import opus, recurrence
 from .fileio import write_atomic  # noqa: F401  (others call alarms.write_atomic)
 from .audio import OUT_RATE
 
@@ -92,36 +91,15 @@ def parse_time(hhmm):
     return int(m.group(1)), int(m.group(2))
 
 
-def _on_day(rule, date):
-    kind = rule['type']
-    if kind == 'daily':
-        return True
-    if kind == 'workdays':      # 按国家放假安排：法定假日不响，调休上班的周末响
-        return cn_workday.is_workday(date)
-    if kind == 'weekly':
-        return date.isoweekday() in rule['days']
-    return False
-
-
 def next_time(rule, hhmm, after):
-    """The first time after `after` (a datetime) that the rule rings at hhmm. A monthly day the month
-    doesn't have (31st, 29th of February) rings on that month's last day."""
-    h, m = parse_time(hhmm)
-    if rule['type'] == 'monthly':
-        year, month = after.year, after.month
-        for _ in range(14):
-            day = min(rule['day'], calendar.monthrange(year, month)[1])
-            t = datetime.datetime(year, month, day, h, m)
-            if t > after:
-                return t
-            year, month = (year + 1, 1) if month == 12 else (year, month + 1)
-    else:
-        # 长假可能连续休 8 天，今天刚响过时第 9 天才有下一个工作日。
-        for i in range(16):
-            date = after.date() + datetime.timedelta(days=i)
-            t = datetime.datetime.combine(date, datetime.time(h, m))
-            if t > after and _on_day(rule, date):
-                return t
+    """下一个正常响铃。月末、调休和星期组合与播报、屏幕预览共用日历。"""
+    at = datetime.time(*parse_time(hhmm))
+    # 按月最多等 31 天。工作日也可能连续放假超过一周。
+    for i in range(32):
+        day = after.date() + datetime.timedelta(days=i)
+        t = datetime.datetime.combine(day, at)
+        if t > after and recurrence.on_day(rule, day):
+            return t
     raise ValueError('算不出下一次的时间')
 
 
@@ -385,7 +363,8 @@ class Alarms:
                 'at': t, 'when': describe_when(t, now) if t else '', 'in': describe_in(t, now) if t else '',
                 'repeat': describe_repeat(item['repeat']), 'snoozed': item.get('snooze') is not None,
                 # 日程预览不能从展示文案反推重复规则，再睡时间也不等于下一次正常响铃。
-                **({'rule': item['repeat'], 'time': item['time'], 'scheduled_at': item['at']} if item['repeat'] else {}),
+                **({'rule': item['repeat'], 'day_keys': recurrence.keys_for(item['repeat']), 'time': item['time'],
+                    'scheduled_at': item['at']} if item['repeat'] else {}),
                 'spoken': item.get('clip')}
 
 

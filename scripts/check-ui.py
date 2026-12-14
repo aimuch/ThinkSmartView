@@ -93,10 +93,26 @@ def device(page, folder):
     assert page.evaluate("""() => {
         const el = $('dTimers').querySelector('[data-timer]'), other = $('dMedia').firstElementChild;
         $('dTimers').querySelector('[data-left]').textContent = '0:00';
-        tickAlarms();
-        $('dCal').querySelector('[data-day]:not(:disabled)').click();
-        return el.isConnected && other.isConnected && $('dTimers').querySelector('[data-left]').textContent !== '0:00';
+        const date = $('dCal').querySelector('[data-day]:not(:disabled)');
+        const progress = $('dMedia').querySelector('[data-mu] i'), last = progress.style.transform;
+        ui.media.playing.since -= 15;
+        refreshClocks();
+        if (!last || progress.style.transform !== last) return false;
+        date.click();
+        return date.isConnected && date.getAttribute('aria-pressed') === 'true' &&
+          el.isConnected && other.isConnected && $('dTimers').querySelector('[data-left]').textContent !== '0:00';
     }""")
+    assert page.evaluate('''() => {
+        const bar = document.querySelector('#dMedia [data-mu] i'), old = bar.style.transform;
+        dashTab('home');
+        const changed = bar.style.transform !== old;
+        dashTab('plan');
+        const timer = document.querySelector('#dTimers [data-left]');
+        setCountdown(timer, '1234:56:00');
+        const fits = timer.scrollWidth <= timer.clientWidth;
+        refreshClocks();
+        return changed && fits;
+    }''')
     page.tap('#dCal [data-month="1"]')
     page.wait_for_selector('#dCal [data-month="0"]')
     page.tap('#dNext [data-month="0"]')

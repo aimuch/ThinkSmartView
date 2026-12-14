@@ -53,7 +53,7 @@ import aiohttp
 import numpy as np
 
 from . import bg
-from . import backup, cn_workday
+from . import backup, cn_workday, recurrence
 from . import airplay, alarms, appproxy, door, quiet, health, kiosk_shot, intercom, broadcast, bt, camera, hub_node, config, cook, perf, daily, focus, gentle, hub_album, kids, looks, study, usb, mcp, media, offline, photos, rotation, sleep, update, wake_verify, wake_words
 from . import __version__
 from .mijia import MijiaService
@@ -933,7 +933,8 @@ class Client:
     # ---- 定时任务: at a time, ask the model to do something (weather, lists, Mijia…) ----
 
     def tasks_view(self):
-        return {'tasks': self.cfg.get('tasks') or [], 'max': 20}
+        return {'tasks': [{**t, 'day_keys': recurrence.keys_for(t['days'])}
+                          for t in self.cfg.get('tasks') or []], 'max': 20}
 
     async def task_add(self, time_, prompt, days='daily'):
         prompt = str(prompt or '').strip()
@@ -2205,12 +2206,7 @@ class Client:
                 today['weather'] = dict(old, stale_min=int((time.monotonic() - old['_at']) // 60))
             elif isinstance(today['weather'], dict):
                 today['weather'] = dict(today['weather'], _at=time.monotonic() - 60 * (today['weather'].get('stale_min') or 0))
-            # 国家放假安排（cn_workday）：这个月和下个月的「休」「班」，月历上标出来
-            d = datetime.date.today()
-            nxt = (d.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
-            today['holidays'] = {f'{y}-{m:02d}': {str(k): v for k, v in cn_workday.month(y, m).items()}
-                                 for y, m in ((d.year, d.month), (nxt.year, nxt.month))}
-            today['holiday'] = cn_workday.holiday(d)
+            today['holiday'] = cn_workday.holiday(datetime.date.today())
             self.today = today
             self.events.publish('today', self.today)
             if self.airplay:
@@ -2229,6 +2225,7 @@ class Client:
 
     async def _today_loop(self):
         last_theme = None
+        month = datetime.date.today().replace(day=1)
         while True:
             await self.refresh_today()
             await self.refresh_radio()
@@ -2239,6 +2236,10 @@ class Client:
                 if i == 4 and (not w or w.get('stale_min')):
                     break                    # no weather, or only an old one: ask again after 2 minutes
                 await asyncio.sleep(30)
+                first = datetime.date.today().replace(day=1)
+                if first != month:
+                    month = first
+                    self.events.publish('calendar', recurrence.calendar_view(first))
                 theme = looks.theme_now(self.cfg['theme'])
                 if theme != last_theme:
                     last_theme = theme
@@ -2274,7 +2275,8 @@ class Client:
 
     def broadcast_view(self):
         items = self.broadcast['items']
-        return {'items': [{**it, 'about': broadcast.about(it['time']), 'text': broadcast.item_text(it)} for it in items],
+        return {'items': [{**it, 'about': broadcast.about(it['time']), 'text': broadcast.item_text(it),
+                           'day_keys': recurrence.keys_for(it['days']), 'label': broadcast.label(it['time'])} for it in items],
                 'home': self.home, 'text': broadcast.describe(self.broadcast), 'max': broadcast.MAX_ITEMS,
                 'step': broadcast.STEP_MINUTES, 'what': broadcast.WHAT, 'new': broadcast.NEW_ITEM}
 
@@ -2392,13 +2394,20 @@ class Client:
         """那一天（day，默认今天、从现在起）的闹钟和提醒，几条字。"""
         day = day or now.date()
         out = []
-        for v in (self.alarms.view(i) for i in self.alarms.active()):
-            if v['kind'] == 'timer' or not v['at']:
+        for item in self.alarms.active():
+            if item['kind'] == 'timer':
                 continue
-            at = datetime.datetime.fromtimestamp(v['at'])
-            if at.date() == day and at >= now:
-                out.append(f"{at:%H:%M} {v['label'] or v['type']}")
-        return out
+            times = {alarms.due(item)}
+            # 晚间播报要讲明天，今天还有一次未响时也要包含明天的重复项。
+            if item['repeat'] and recurrence.on_day(item['repeat'], day):
+                stamp = datetime.datetime.combine(day, datetime.time(*alarms.parse_time(item['time']))).timestamp()
+                if stamp >= item['at']:
+                    times.add(stamp)
+            for stamp in times:
+                at = datetime.datetime.fromtimestamp(stamp)
+                if at.date() == day and at >= now:
+                    out.append(f"{at:%H:%M} {item['label'] or alarms.KINDS[item['kind']]}")
+        return sorted(out)
 
     def _list_lines(self, limit=8):
         """待办和清单里还没做的，一个清单一句：「购物清单：酱油、牛奶」。"""
@@ -2639,6 +2648,7 @@ class Client:
                 'mijia': self.mijia.view(), 'rotation': self.rotation.view(), 'wake_words': self.wake_view(),
                 'broadcast': self.broadcast_view(), 'photo': self.photo_view(), 'slides': self.slides_view(),
                 'looks': self.looks_view(), 'today': self.today, 'kids': self.kids_view(),
+                'calendar': recurrence.calendar_view(datetime.date.today().replace(day=1)),
                 'standby': self.standby_view(), 'dark': getattr(self, 'dark', False), 'cook': self.cook_view(), 'media': self.media_view(),
                 'gentle': self.gentle.view(time.time()), 'focus': self.focus.view(), 'study': self.study_view(),
                 'airplay': self.airplay and self.airplay.view(),
