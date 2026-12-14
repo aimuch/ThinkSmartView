@@ -124,6 +124,35 @@ def device(page, folder):
     page.wait_for_selector('#dNext .dc-h')
     assert page.evaluate("$('dCal').scrollWidth <= $('dCal').clientWidth")
     capture(page, 'portrait', folder)
+    # 语音跳转、弹层优先级和轮询撤销都走真实事件。用未完成的请求模拟慢网。
+    page.evaluate("""() => {
+      window.loads = [];
+      pollPanel('settings/system', 10, signal => new Promise(() => loads.push(signal)));
+      handlers.open_page({page:'settings.system'});
+    }""")
+    page.wait_for_function("loads.length === 1")
+    page.tap('#setQuery')
+    page.fill('#setQuery', '声音')
+    page.wait_for_function("screenNow().view === 'settings/search' && loads[0].aborted")
+    page.evaluate("handlers.open_page({page:'settings.system'})")
+    page.wait_for_function("screenNow().view === 'settings/system' && loads.length === 2")
+    assert not page.input_value('#setQuery')
+    page.evaluate("openPerf(true)")
+    page.wait_for_function("screenNow().view === 'perf' && loads[1].aborted")
+    page.evaluate("openPerf(false)")
+    page.wait_for_function("loads.length === 3")
+    page.evaluate("document.body.classList.add('screen-dark')")
+    page.wait_for_function("!screenNow().visible && loads[2].aborted")
+    page.evaluate("document.body.classList.remove('screen-dark')")
+    page.wait_for_function("loads.length === 4")
+    page.evaluate("handlers.open_page({page:'home'})")
+    page.wait_for_function("screenNow().view === 'main/home' && loads[3].aborted")
+    page.evaluate("$('vidOv').hidden = false")
+    page.wait_for_function("screenNow().view === 'vidOv' && !!standbyBusy() && !activePanel()")
+    page.evaluate("document.body.classList.add('ringing')")
+    page.wait_for_function("screenNow().view === 'ring' && !!document.elementFromPoint(350,350).closest('#ring')")
+    page.evaluate("document.body.classList.remove('ringing')")
+    page.wait_for_function("screenNow().view === 'vidOv'")
     page.goto(ORIGIN + '/?demo=idle&upd=both&still')
     page.wait_for_selector('#settings.on .set-pane.on[data-pane="system"]')
 

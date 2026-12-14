@@ -525,7 +525,7 @@ $('homeDevices').addEventListener('click', e => {
 longPress($('homeDevices'), '[data-q]', t => openDetail(t.dataset.q));
 longPress($('hRooms'), '.h-tile', t => { const c = findCard(t.dataset.id); if (c) askFavorite(c); });
 // 首页在屏幕上（不在待机页、没熄屏、家居页没开）时才查常用设备
-setInterval(() => quickHome(!document.hidden && !mi.open && !(typeof sb !== 'undefined' && sb.shown)
+setInterval(() => quickHome(!!window.screenNow?.().visible && screenNow().view.startsWith('main/') && !mi.open && !(typeof sb !== 'undefined' && sb.shown)
   && document.body.dataset.state !== 'sleep' && ((mi.view && mi.view.favorites) || []).length > 0), 5000);
 handlers.rotation = r => { rot = r; renderRotation(); };
 /* ---------------- Home Assistant（设计画布第 84 块；网关 core/integrations/hass.py） ---------------- */
@@ -539,10 +539,12 @@ async function loadHa(fresh) {
   if (ha.detail) renderHaDetail();
 }
 function haPoll() {   // 看着这一页才问（5 秒一次），关了「家居」、切回米家就停
-  const want = mi.open && ha.src === 'ha' && haOn();
+  const screen = window.screenNow?.();
+  const want = screen?.visible && screen.view === 'home' && mi.open && ha.src === 'ha' && haOn();
   if (want && !ha.timer) { loadHa(); ha.timer = setInterval(() => loadHa(), 5000); }
   if (!want && ha.timer) { clearInterval(ha.timer); ha.timer = null; }
 }
+document.addEventListener('screenchange', haPoll);
 const haCards = () => ((ha.view && ha.view.areas) || []).flatMap(a => a.cards);
 const haCard = id => haCards().find(c => c.id === id);
 function haTile(c) {

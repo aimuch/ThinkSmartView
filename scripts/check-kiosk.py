@@ -84,6 +84,22 @@ addEventListener('load', async () => {
     assert(timer.isConnected && before !== timer.textContent && !rewrites,'timer');
     assert(timer.scrollWidth <= timer.clientWidth, 'countdown clipped');
     assert(progress && progress === music.style.transform, 'hidden player updated');
+    report({sampleEnd:true});
+    handlers.open_page({page:'settings.system'});
+    await frame();
+    openPerf(true);
+    await frame();
+    assert(screenNow().view === 'perf', 'covered settings');
+    handlers.open_page({page:'home'});
+    await frame();
+    assert(screenNow().view === 'main/home', 'voice home');
+    node('#vidOv').hidden = false;
+    document.body.classList.add('ringing');
+    await frame();
+    assert(screenNow().view === 'ring' && document.elementFromPoint(350,350).closest('#ring'), 'alarm behind video');
+    document.body.classList.remove('ringing');
+    await frame();
+    assert(screenNow().view === 'vidOv' && !activePanel(), 'resume video');
     report({done:true, results, rewrites, errors:testErrors});
   } catch(e) { report({done:true, error:String(e), results, errors:testErrors}); }
 }, {once:true});
@@ -127,12 +143,13 @@ def main():
         print(json.dumps(value, ensure_ascii=False), flush=True)
         if value.get('sample'):
             initial, start = processes(), time.monotonic()
-        if value.get('done'):
+        if value.get('sampleEnd'):
             for pid, (ticks, pages) in processes().items():
                 if pid in initial:
                     dt = time.monotonic() - start
                     cpu = (ticks - initial[pid][0]) * 100 / os.sysconf('SC_CLK_TCK') / dt
                     print(f'{dt:.1f}s WebKit CPU {cpu:.1f}% RSS {pages * os.sysconf("SC_PAGE_SIZE") / 2**20:.1f} MiB')
+        if value.get('done'):
             success = not value.get('error') and not value.get('errors')
             Gtk.main_quit()
 

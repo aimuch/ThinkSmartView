@@ -102,6 +102,8 @@ def test_health_loop_reports_and_keeps_api_health(monkeypatch):
     c = app.Client.__new__(app.Client)
     c.cfg = {'device_id': 'dev1'}
     c.state, c.quiet = 'idle', quiet.normalize(None)
+    c.screens = app.ScreenState()
+    c.screens.record(dict(view='main/home', stream=c.screens.connect(), seq=1))
     sent = []
 
     async def hub_http(path, body=None):
@@ -118,6 +120,7 @@ def test_health_loop_reports_and_keeps_api_health(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(c._health_loop())
     assert sent and sent[0][0] == '/kiosk/health' and sent[0][1]['device'] == 'dev1' and 'cpu' in sent[0][1]
+    assert sent[0][1]['view']['view'] == 'main/home'
     assert 'health' not in c.__dict__ and callable(c.health)
 
 

@@ -23,20 +23,19 @@
     if (selected) selected.classList.remove('set-found');
     selected = null;
   }
-  function close(resume = true) {
+  function close() {
     if (results.hidden) return;
     input.blur();
     input.value = '';
     results.hidden = $('setCancel').hidden = true;
     matches.replaceChildren();
-    if (resume) perfMini();
   }
   function jump(el) {
     const pane = el.closest('.set-pane');
     const card = el.closest('.set-pane > div');
     const target = el.matches('.bright-head, .opt-text') ? el : card;
     if (!pane || !target || target.closest('[hidden]')) return toast('这项设置暂时不可用');
-    close(false);
+    close();
     clearMark();
     $('settings').classList.add('on');
     setPane(pane.dataset.pane, true);
@@ -61,7 +60,6 @@
     matches.innerHTML = hits.map(x => `<button data-match="${x.index}"><span class="set-ico"><svg viewBox="0 0 24 24" aria-hidden="true">${SET_ICONS[x.pane] || SET_ICONS.other}</svg></span>` +
       `<span><b>${esc(x.label)}</b><small>${esc(x.name)}</small></span><i aria-hidden="true">›</i></button>`).join('');
     results.scrollTop = 0;
-    perfMini();
   }
   input.addEventListener('focus', search);
   input.addEventListener('input', search);
@@ -79,6 +77,7 @@
     if (e.target.closest('#setNav button')) clearMark();
   });
   $('nextAlarms').addEventListener('click', e => { if (e.target.closest('[data-schedule]')) jump($('alarmList')); });
+  window.dismissSettingSearch = () => { close(); clearMark(); };
   new MutationObserver(() => {
     if (!$('settings').classList.contains('on')) { close(); clearMark(); }
   }).observe($('settings'), { attributes: true, attributeFilter: ['class'] });

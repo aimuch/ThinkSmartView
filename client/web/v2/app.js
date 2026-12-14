@@ -135,11 +135,10 @@ function tick() {
 
 // 只更新屏幕上看得见的部分，切回页面时立即按播放起点和倒计时截止时间校准。
 function activePanel() {
-  if (document.hidden || document.body.classList.contains('screen-dark') || !$('standby').hidden) return '';
-  if ($('settings').classList.contains('on')) {
-    return $('setResults').hidden ? 'settings/' + document.querySelector('.set-pane.on')?.dataset.pane : '';
-  }
-  if (document.querySelector('.sheet.on')) return '';
+  const screen = window.screenNow?.();
+  if (!screen?.visible) return '';
+  if (screen.view.startsWith('settings/')) return screen.view;
+  if (!screen.view.startsWith('main/')) return '';
   return document.body.dataset.dash || 'chat';
 }
 function refreshClocks() {
@@ -148,7 +147,7 @@ function refreshClocks() {
   muTick(panel);
 }
 document.addEventListener('screenchange', refreshClocks);
-document.addEventListener('visibilitychange', refreshClocks);
+
 
 /* ---- the orb's corona: 48 bars around the orb, one shape per state ----
    idle: short and still. connecting: 12 dashes, turned slowly by CSS. thinking: a comet orbiting (CSS).
@@ -613,6 +612,7 @@ const handlers = {
       } catch (e) { /* ignore */ }
     }, 1500);
     ui.build = s.build;
+    if (s.screen_stream) window.reportScreen(s.screen_stream);
     ui.status = s.status; ui.models = server.models = s.models; ui.thread = server.thread = s.thread;
     switching = null;
     for (const k in seenThreads) delete seenThreads[k];
@@ -762,7 +762,7 @@ let events = null, eventsSeen = 0, eventsRetry = null;
 function connectEvents() {
   clearTimeout(eventsRetry); eventsRetry = null;
   if (events) events.close();
-  const es = events = new EventSource('/events');
+  const es = events = new EventSource('/events?screen=v2');
   eventsSeen = Date.now();
   for (const [name, fn] of Object.entries(handlers)) es.addEventListener(name, e => { eventsSeen = Date.now(); fn(JSON.parse(e.data)); });
   es.addEventListener('ping', () => { eventsSeen = Date.now(); });

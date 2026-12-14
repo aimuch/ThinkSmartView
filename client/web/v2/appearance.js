@@ -62,7 +62,8 @@ $('sbThumbs').addEventListener('click', e => {
 $('sbAdd').addEventListener('click', () => DEMO === null && postJson('/api/album/start').then(r => { if (!r.ok) toast(r.error || '没开成', 'error'); }));
 function standbyBusy() {
   const st = ui.status || {};
-  // 设备详情、确认框不是 .sheet：也算在用，待机页不盖上来
+  const view = window.screenNow?.().view;
+  if (view && !view.startsWith('main/') && view !== 'standby') return true;
   return st.state !== 'idle' || (ui.gentle && ui.gentle.active) || document.querySelector('.sheet.on, .h-detail.on, .h-confirm.on') || ui.photo || (ui.cook && ui.cook.on) || !$('qrOv').hidden
     || (ui.alarms && ui.alarms.ringing) || ww.holding || bc.holding || (typeof slides !== 'undefined' && slides.show);
 }
@@ -197,8 +198,9 @@ setInterval(() => {
   const st = ui.standby;
   // 说了「放相册」：对话结束、页面空下来就进（等不过 2 分钟）
   if (sb.pending && Date.now() - sb.pending > 120000) sb.pending = 0;
-  if (sb.pending && st && !standbyBusy()) { sb.pending = 0; sb.last = 0; if (!sb.shown) { showStandby(true); sb.forced = true; } return; }
-  if (!st || (!st.enabled && !sb.forced) || standbyBusy()) { sb.last = Math.max(sb.last, standbyBusy() ? Date.now() : 0); if (sb.shown) showStandby(false); return; }
+  const busy = standbyBusy();
+  if (sb.pending && st && !busy) { sb.pending = 0; sb.last = 0; if (!sb.shown) { showStandby(true); sb.forced = true; } return; }
+  if (!st || (!st.enabled && !sb.forced) || busy) { sb.last = Math.max(sb.last, busy ? Date.now() : 0); if (sb.shown) showStandby(false); return; }
   if (!sb.shown && Date.now() - sb.last > st.minutes * 60000) showStandby(true);
   nearWatch();
 }, 1000);

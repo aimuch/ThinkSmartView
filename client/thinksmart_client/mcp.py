@@ -381,6 +381,12 @@ PAGES = ('home', 'work', 'work.rack', 'work.desk', 'work.repo', 'work.hub', 'wea
          'close')   # 和网关 core/agent/commands.py 的 PAGES 一致
 PAGE_TOOLS = [   # 打开设备上的页面（设计画布第 53 块）
     {
+        'name': 'self.screen.get_state',
+        'description': '只读查询这台设备屏幕的最近上报、是否可见、对话阶段和响铃状态。unknown 表示暂无可靠上报。'
+                       '跳转请求不代表已显示，必要时稍后查一次，勿循环轮询。main/home 是仪表盘首页，home 是家居。',
+        'inputSchema': {'type': 'object', 'properties': {}},
+    },
+    {
         'name': 'self.screen.open_page',
         'description': '在设备屏幕上打开一个页面：「打开机柜」「看看机柜」page="work.rack"；「打开工作台」work；「仓库同步」work.repo；'
                        '「DeskHub」「桌面」「智能桌面」work.desk；「打开天气」weather；「专注」focus；「学习记录」study；「家居」「米家」smart；'
@@ -795,11 +801,13 @@ async def handle(payload, client=None):
                 if act == 'open':
                     client.open_page('tools.cd')
                 text = _dumps(await client.countdown_tool(body))
+            elif name == 'self.screen.get_state' and client:
+                text = _dumps(client.screens.snapshot(client))
             elif name == 'self.screen.open_page' and client:
                 page = args.get('page')
                 if page in PAGES:
                     client.open_page(page)
-                    text = _dumps({'success': True, 'page': page})
+                    text = _dumps({'success': True, 'status': 'requested', 'page': page})
                 else:
                     text = _dumps({'success': False, 'reason': f'没有这个页面：{page}'})
             elif name == 'self.listen.mode' and client:

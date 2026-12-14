@@ -205,20 +205,18 @@ $('settingsClose').addEventListener('click', () => {
 $('reportPill').addEventListener('click', () => { post('/api/reports/play'); toast('马上念给你听'); });
 
 /* ---- 性能页（perf.py，设计画布第 30 块）：打开时每 2 秒取一次，关上就不取 ---- */
-let perfTimer = null;
 const pfMb = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB';
 const pfRate = b => b == null ? '—' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB/s' : Math.round(b / 1e3) + ' KB/s';
 const pfTmp = (c, lvl) => c == null ? '' : `<span class="pf-dot ${lvl || ''}"></span><b>${Math.round(c)}℃</b>`;
 const pfLvl = c => c == null ? '' : c < 55 ? 'ok' : c < 70 ? 'warn' : 'hot';
 function openPerf(on) {
   $('perf').classList.toggle('on', on);
-  clearInterval(perfTimer); perfTimer = null;
-  if (on) { loadPerf(); perfTimer = setInterval(loadPerf, 2000); }
 }
-async function loadPerf() {
-  if (DEMO) return;
+async function loadPerf(signal) {
+  if (DEMO !== null) return;
   let s;
-  try { s = await (await fetch('/api/perf', { cache: 'no-store' })).json(); } catch (e) { $('perfHead').textContent = '读不到：客户端没有响应'; return; }
+  try { s = await (await fetch('/api/perf', { cache: 'no-store', signal })).json(); } catch (e) { if (!signal.aborted) $('perfHead').textContent = '读不到：客户端没有响应'; return; }
+  if (signal.aborted) return;
   const up = s.uptime, h = Math.floor(up / 3600), m = Math.floor(up % 3600 / 60);
   $('perfHead').textContent = `运行 ${h ? h + ' 小时 ' : ''}${m} 分 · 负载 ${s.load ? s.load[0].toFixed(1) : '—'}`;
   $('pfCpu').innerHTML = `${Math.round(s.cpu.usage)}<small>%</small>`;
@@ -308,7 +306,6 @@ function setNavDot(key, on) {
   const b = document.querySelector(`#setNav button[data-pane="${key}"] .set-dot`);
   if (b) b.classList.toggle('on', !!on);
 }
-let perfMiniTimer = null;
 function setPane(name, locating = false) {
   name = SET_RENAMED[name] || name;
   const panes = [...document.querySelectorAll('.set-pane')];
@@ -326,7 +323,6 @@ function setPane(name, locating = false) {
 // 侧栏、搜索、语音跳转都走这里。打开设置和切换分类在同一帧发生时，避免请求两遍。
 let visiblePane = '';
 function refreshPane() {
-  perfMini();
   const name = $('settings').classList.contains('on') ? document.querySelector('.set-pane.on')?.dataset.pane : '';
   if (visiblePane === name) return;
   visiblePane = name;
@@ -336,20 +332,37 @@ function refreshPane() {
   if (name === 'net') { ncLoad(); renderIp(); renderWifiCard(); }
   if (name === 'family' && window.loadCallInfo) window.loadCallInfo();
 }
-function perfMini() {
-  const pane = document.querySelector('.set-pane.on');
-  const on = $('settings').classList.contains('on') && pane && pane.dataset.pane === 'system' && $('setResults').hidden;
-  if (on && !perfMiniTimer) { loadPerfMini(); perfMiniTimer = setInterval(loadPerfMini, 2000); }
-  if (!on && perfMiniTimer) { clearInterval(perfMiniTimer); perfMiniTimer = null; }
-  if (on && !usbTimer) { loadUsb(); usbTimer = setInterval(loadUsb, 3000); }   // U 盘插上要一两秒才挂好
-  if (!on && usbTimer) { clearInterval(usbTimer); usbTimer = null; }
+// 每个可见面板拥有自己的请求。退到后台立即取消，慢请求不重叠，回到前台马上刷新。
+function pollPanel(view, delay, load) {
+  let controller, timer;
+  document.addEventListener('screenchange', ({detail}) => {
+    if (!detail.visible || detail.view !== view) {
+      controller?.abort();
+      controller = null;
+      clearTimeout(timer);
+      return;
+    }
+    if (controller) return;
+    controller = new AbortController();
+    const {signal} = controller;
+    async function run() {
+      try { await load(signal); }
+      finally { if (!signal.aborted) timer = setTimeout(run, delay); }
+    }
+    run();
+  });
 }
+pollPanel('perf', 2000, loadPerf);
+pollPanel('settings/system', 2000, loadPerfMini);
+pollPanel('settings/system', 3000, loadUsb);
 
 /* ---- USB 接口（usb.py，设计画布第 46 块） ---- */
-let usbTimer = null;
-async function loadUsb() {
-  if (DEMO) return;
-  try { ui.usb = await (await fetch('/api/usb', { cache: 'no-store' })).json(); renderUsb(); } catch (e) { /* 下次再问 */ }
+async function loadUsb(signal) {
+  if (DEMO !== null) return;
+  try {
+    const usb = await (await fetch('/api/usb', { cache: 'no-store', signal })).json();
+    if (!signal?.aborted) { ui.usb = usb; renderUsb(); }
+  } catch (e) { /* 下次再问 */ }
 }
 function renderUsb() {
   const u = ui.usb;
@@ -373,10 +386,11 @@ async function setUsb(body) {
 }
 $('usbModes').addEventListener('click', e => { const b = e.target.closest('[data-usb]'); if (b && !(ui.usb && ui.usb.role === b.dataset.usb)) setUsb({ mode: b.dataset.usb }); });
 $('usbDrives').addEventListener('click', e => { const b = e.target.closest('[data-usb-import]'); if (b) setUsb({ import: b.dataset.usbImport }); });
-async function loadPerfMini() {
-  if (DEMO) return;
+async function loadPerfMini(signal) {
+  if (DEMO !== null) return;
   let s;
-  try { s = await (await fetch('/api/perf', { cache: 'no-store' })).json(); } catch (e) { $('perfSub').textContent = '读不到'; return; }
+  try { s = await (await fetch('/api/perf', { cache: 'no-store', signal })).json(); } catch (e) { if (!signal.aborted) $('perfSub').textContent = '读不到'; return; }
+  if (signal.aborted) return;
   $('perfSub').textContent = '每 2 秒刷新';
   $('pmCpu').textContent = `${Math.round(s.cpu.usage)}%`;
   const hot = [s.temps.cpu, s.temps.gpu].filter(x => x != null);
@@ -544,6 +558,7 @@ $('tzList').addEventListener('click', async e => {
    把下面的卡片往下推一大截（2026-12-13 书房逐帧实测：USB 卡片 327 毫秒才出来，整页长了 278 像素）。开着设置时照旧定时刷新 */
 // 语音（音色表）、网络（DNS 和代理）、家人（对讲）几页同样：先取一次，点进去时内容已经排好，再刷新也只是原地换字
 if (DEMO === null) setTimeout(() => {
-  loadUsb(); tzLoad(); loadVoice().catch(() => {}); ncLoad();
+  if (activePanel() !== 'settings/system') loadUsb();
+  tzLoad(); loadVoice().catch(() => {}); ncLoad();
   if (typeof loadCallInfo === 'function') loadCallInfo();
 }, 1500);

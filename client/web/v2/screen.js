@@ -1,12 +1,7 @@
-// 屏幕现在显示的是哪一页（一个地方说了算）
-//
-// 页面上能盖住首页的有十来个全屏层（.sheet：设置、工作台、家居、天气、选模型……）、待机页，加上仪表盘的页签；
-// 各自用 class / hidden 开关，散在三十来处代码里。这里不改它们，只看结果：哪一层在最上面，算出一个名字，
-//   main/chat、main/home（仪表盘页签）、settings/system、work/rack、standby、home（米家）……
-// 变了就发 screenchange 事件（detail: {view, from}），并告诉设备客户端（/api/page-state）：
-// 设备日志里记一行「page view: …」，GET /api/page-state 能查到现在和最近几次（排查「屏幕上是什么」不用拍照）。
+// 屏幕只有一个前台。用 DOM 的开关和实际层级推导，按次变更，不在每秒的时钟里查布局。
+// 同一次操作引发的 DOM 改动合并处理。只有稳定的最终视图发给设备。
 (() => {
-const S = { view: '', since: 0, timer: null, still: null, active: Date.now() };
+const S = { view: '', visible: false, since: 0, timer: null, still: null, active: Date.now() };
 
 // 形象和光球的待机动画（上下晃、呼吸）看不见、熄屏、或者 30 秒没事干时停下（body.calm，设计画布第 80 块）。
 // 这台机器的页面是 CPU 画的：一个一直在动的小动画就让浏览器每秒合成 60 帧，空闲时白占一个核三成多
@@ -15,7 +10,7 @@ const CALM_AFTER = 30000;
 const SEEN = /^main\//;   // 没被全屏层盖着（仪表盘别的页签上，首页的形象本来就 display: none，不出帧）
 function applyCalm() {
   const b = document.body, idle = (b.dataset.state || 'idle') === 'idle' && Date.now() - S.active > CALM_AFTER;
-  b.classList.toggle('calm', !SEEN.test(S.view || compute()) || b.classList.contains('screen-dark') || idle);
+  b.classList.toggle('calm', !S.visible || !SEEN.test(S.view) || idle);
 }
 function stir() {
   S.active = Date.now();
@@ -27,6 +22,7 @@ function stir() {
 function sheetName(el) {
   const id = el.id;
   if (id === 'settings') {
+    if (!$('setResults').hidden) return 'settings/search';
     const p = document.querySelector('.set-pane.on');
     return 'settings' + (p && p.dataset.pane ? '/' + p.dataset.pane : '');
   }
@@ -37,42 +33,63 @@ function sheetName(el) {
   return id || 'sheet';
 }
 
+const layers = document.querySelectorAll('.sheet, #hDetail, #hConfirm, #powerOff, #ring, #slides, #standby, #apPop, #photoOv, #toolsOv, #tutorOv, #callView, #doorView, #cookOv, #vidOv, #camOv, #qrOv');
+function opened(el) {
+  if (el.hidden) return false;
+  if (el.id === 'ring') return document.body.classList.contains('ringing');
+  if (el.id === 'slides') return document.body.classList.contains('showing-slides');
+  return !el.matches('.sheet, #hDetail, #hConfirm, #powerOff') || el.classList.contains('on');
+}
 function compute() {
-  const sb = $('standby');
-  if (sb && !sb.hidden) return 'standby';
-  const open = [...document.querySelectorAll('.sheet.on')];   // 后面的盖在前面的上面
-  if (open.length) return sheetName(open[open.length - 1]);
-  const dash = document.body.dataset.dash;
-  return 'main/' + (dash || (document.body.classList.contains('fresh') ? 'welcome' : 'convo'));
+  let front;
+  for (const el of layers) {
+    if (!opened(el)) continue;
+    // 同一层级时后面的元素盖住前面的。只在叠层时读取样式。
+    if (!front || Number(getComputedStyle(el).zIndex) >= Number(getComputedStyle(front).zIndex)) front = el;
+  }
+  if (front) return sheetName(front);
+  const b = document.body;
+  return 'main/' + (b.dataset.dash || (b.classList.contains('fresh') ? 'welcome' : 'convo'));
 }
-
-function report() {
-  S.timer = null;
-  const view = compute();
-  if (view !== S.view && SEEN.test(view)) S.active = Date.now();   // 刚切回来：先动一会儿
-  applyCalm();
-  if (view === S.view) return;
-  const from = S.view;
-  S.view = view; S.since = Date.now();
-  applyCalm();
-  document.dispatchEvent(new CustomEvent('screenchange', { detail: { view, from } }));
-  if (typeof DEMO !== 'undefined' && DEMO) return;
-  try { fetch('/api/page-state', { method: 'POST', body: JSON.stringify({ view, from }) }).catch(() => {}); } catch (e) { /* ignore */ }
+function update() {
+  const view = compute(), from = S.view;
+  const visible = !document.hidden && !document.body.classList.contains('screen-dark');
+  if (view === from && visible === S.visible) return;
+  if (view !== from) S.since = Date.now();
+  S.view = view;
+  S.visible = visible;
+  if (visible && SEEN.test(view)) stir();
+  else applyCalm();
+  if (view === 'ring' || view === 'powerOff') document.activeElement?.blur();
+  document.dispatchEvent(new CustomEvent('screenchange', { detail: { view, from, visible } }));
+  report();
 }
-// 一次点击里常常连着改好几处（关这个、开那个）：攒一会儿再算，只报最后的样子（不用 requestAnimationFrame：熄屏、页面藏起来时它不跑）
-function soon() { if (!S.timer) S.timer = setTimeout(report, 60); }
-
+// 断线重连后即使页面没变，也需要向新的事件流确认。旧连接或晚到的请求不能倒退状态。
+let stream, seq = 0;
+function report(retry = false) {
+  if (DEMO !== null || !stream) return;
+  clearTimeout(S.timer);
+  S.timer = setTimeout(async () => {
+    const data = {view:S.view, visible:S.visible, stream, seq:++seq};
+    try {
+      const r = await fetch('/api/page-state', {method:'POST', body:JSON.stringify(data)});
+      if (r.status < 500) return;
+    } catch (e) { /* 重试一次 */ }
+    if (!retry && data.stream === stream && data.seq === seq) report(true);
+  }, retry ? 1000 : 60);
+}
+window.reportScreen = id => { stream = id; seq = 0; report(); };
 const mo = new MutationObserver(records => {
-  if (records.some(r => r.attributeName === 'data-state')) stir();   // 叫醒、在想、在说：动起来
-  soon();
+  if (records.some(r => r.attributeName === 'data-state')) stir();
+  update();
 });
 mo.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-dash', 'data-state'] });
 addEventListener('pointerdown', stir, { passive: true });
-document.querySelectorAll('.sheet, .set-pane, #standby').forEach(el => mo.observe(el, { attributes: true, attributeFilter: ['class', 'hidden'] }));
-const tabs = $('wkTabs');
-if (tabs) mo.observe(tabs, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
-soon();
-stir();
-
-window.screenNow = () => ({ view: S.view || compute(), since: S.since });
+document.addEventListener('visibilitychange', update);
+for (const el of [...layers, ...document.querySelectorAll('.set-pane, #setResults')]) {
+  mo.observe(el, { attributes: true, attributeFilter: ['class', 'hidden'] });
+}
+mo.observe($('wkTabs'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+window.screenNow = () => ({ view: S.view, visible: S.visible, since: S.since });
+update();
 })();

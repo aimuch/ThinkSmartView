@@ -13,6 +13,7 @@ from . import bg
 from . import __version__, camera, kiosk_watch, looks, netcfg, photos, services, toolbox, update
 from .app import ALBUM, PHOTOS, ROOT, Client, local_ip
 from .device import proximity_status
+from .screen_state import ScreenState
 
 log = logging.getLogger(__name__)
 WEB = ROOT / 'web'
@@ -38,33 +39,29 @@ async def fresh_pages(request, handler):
 
 
 
-PAGE_STATE = []   # 屏幕上最近几次是哪一页（page_state_routes 记，健康上报也带上）
-
-
-def page_state_routes(app):
-    """屏幕上现在是哪一页（web/v2/screen.js 变了就报）：设备日志记一行「page view: …」，GET 能查现在和最近
-    20 次，排查「屏幕上是什么」不用拍照、也不用连页面。"""
-    recent = PAGE_STATE
-    recent.clear()
+def page_state_routes(app, client=None):
+    """Local diagnostic history includes the last known page even after disconnect."""
+    screens = getattr(client, 'screens', None) or ScreenState()
 
     async def page_state_set(request):
         try:
-            body = json.loads((await request.text())[:500])
-            view = str(body.get('view', ''))[:80]
+            changed = screens.record(json.loads((await request.text())[:500]))
         except (ValueError, AttributeError):
             return web.Response(status=400)
-        if view:
-            recent.append({'view': view, 'at': round(time.time(), 1)})
-            del recent[:-20]
-            log.info('page view: %s', view)
-        return web.Response(status=204)
+        if changed:
+            log.info('page view: %s', screens.recent[-1]['view'])
+        return web.Response(status=204 if changed is not None else 409)
 
     async def page_state(request):
+        recent = screens.recent
         last = recent[-1] if recent else {}
-        return web.json_response({'view': last.get('view'), 'since': last.get('at'), 'recent': recent[::-1]})
+        return web.json_response({'view': last.get('view'), 'since': last.get('at'), 'recent': recent[::-1],
+                                  'runtime': screens.snapshot(client)})
 
     app.router.add_post('/api/page-state', page_state_set)
     app.router.add_get('/api/page-state', page_state)
+    return screens
+
 
 def make_app(client: Client):
     app = web.Application(middlewares=[fresh_pages])
@@ -81,8 +78,10 @@ def make_app(client: Client):
         await resp.prepare(request)
         q = asyncio.Queue()
         client.events.queues.add(q)
+        # Plain /events readers (health checks, test scripts) must not replace the kiosk.
+        stream = screens.connect() if request.query.get('screen') == 'v2' else None
         try:
-            q.put_nowait(('snapshot', {**client.snapshot(), 'build': BUILD, 'version': __version__,
+            q.put_nowait(('snapshot', {**client.snapshot(), 'screen_stream': stream, 'build': BUILD, 'version': __version__,
                                        'update': update.read(), 'auto_update': bool(client.cfg.get('auto_update'))}))
             while True:
                 try:
@@ -94,6 +93,8 @@ def make_app(client: Client):
             pass
         finally:
             client.events.queues.discard(q)
+            if stream:
+                screens.disconnect(stream)
         return resp
 
     def action(coro_fn):
@@ -567,7 +568,7 @@ def make_app(client: Client):
     page_log.times = []
     app.router.add_post('/api/page-log', page_log)
 
-    page_state_routes(app)
+    screens = page_state_routes(app, client)
     app.router.add_post('/api/photos', photos_show)
     app.router.add_post('/api/photos/close', photos_close)
     app.router.add_get('/api/photos', photos_get)

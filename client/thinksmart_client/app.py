@@ -60,6 +60,7 @@ from .mijia import MijiaService
 from .audio import OUT_RATE, Audio, load_wav
 from .device import BLANK_LEVELS, DARK_LUX, DIM_LEVEL, STATE_PATH, Keys, Screen, normalize_screen_off, proximity_status
 from .hub import Hub
+from .screen_state import ScreenState
 from .kws import Kws
 from .opus import Decoder, Encoder
 
@@ -261,6 +262,7 @@ class Client:
     def __init__(self, cfg):
         self.cfg = cfg
         self.events = Events()
+        self.screens = ScreenState()
         self.loop = None
         self.state = 'idle'
         self.uploading = False
@@ -4420,7 +4422,6 @@ class Client:
 
     async def _health_loop(self):
         """每分钟报一次健康状况给网关；网关没回就下一分钟再报。"""
-        from . import update, web as page
         self.health_reporter = health.Health()   # 不能叫 self.health：那是 /api/health 用的方法
         hub_ms = None
         while True:
@@ -4431,7 +4432,7 @@ class Client:
                 system = None
             report = await asyncio.get_running_loop().run_in_executor(None, lambda: self.health_reporter.report(
                 device=self.cfg['device_id'], version=__version__, system=system, state=self.state, hub_ms=hub_ms,
-                view=page.PAGE_STATE[-1] if page.PAGE_STATE else None, quiet=self.quiet_view()))
+                view=self.screens.current, quiet=self.quiet_view()))
             t0 = time.monotonic()
             try:
                 await self._hub_http('/kiosk/health', report)

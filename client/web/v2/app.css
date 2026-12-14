@@ -407,7 +407,7 @@ body[data-state="listening"] .mic-ring { opacity: .75; }
              background: var(--c1); opacity: .35; }
 body:not([data-state="idle"]) .slide-dot { animation: slide-dot 1.1s ease-in-out infinite; }
 @keyframes slide-dot { 50% { opacity: 1; } }
-.ring { position: fixed; z-index: 35; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+.ring { position: fixed; z-index: 85; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
         background: radial-gradient(700px 520px at 50% 40%, #3a2a7a 0%, transparent 70%), linear-gradient(160deg, #141a40, #05070f); }
 .ringing .ring { display: flex; }
 .ring-bell { color: #ffd68a; animation: ring-bell 1.2s ease-in-out infinite; transform-origin: 50% 12%; }
@@ -423,7 +423,7 @@ body:not([data-state="idle"]) .slide-dot { animation: slide-dot 1.1s ease-in-out
 .ring-snooze { color: var(--ink); background: var(--card2); border: 1.5px solid #ffffff2a; }
 .ring-stop { color: #2a1800; background: linear-gradient(135deg, #ffd68a, var(--warn)); box-shadow: 0 10px 30px #ffb54755; }
 .ring-hint { margin: 18px 0 0; font-size: 20px; color: var(--ink3); }
-.power-off { position: fixed; z-index: 40; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+.power-off { position: fixed; z-index: 90; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
              gap: 18px; background: #04060d; color: var(--ink2); }
 .power-off.on { display: flex; }
 .power-off b { font-size: 44px; font-weight: 700; color: #fff; }

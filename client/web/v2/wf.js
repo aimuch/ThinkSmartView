@@ -657,16 +657,28 @@ $('tryTutor').addEventListener('click', () => openTutor(true));
 
 /* ---------------- 打开页面（语音、口令，设计画布第 53 块） ---------------- */
 function closeAll() {
+  if ($('wifi').classList.contains('on')) closeWifi();
+  if ($('clSheet').classList.contains('on')) openClone(false);
+  if ($('wxSheet').classList.contains('on')) openWx(false);
+  if ($('settings').classList.contains('on')) {
+    window.dismissSettingSearch?.();
+    $('settingsClose').click();
+  }
+  $('hConfirm').classList.remove('on');
+  $('apPop').hidden = true;
+  sb.pending = 0;
+  sb.last = Date.now();
+  showStandby(false);
   openTools(false);
   openTutor(false);
   document.querySelectorAll('.sheet.on').forEach(el => el.classList.remove('on'));
-  $('settings').classList.remove('on');
   if (window.openWork) window.openWork(false);
   if (window.miApi) window.miApi.openHome(false);
 }
 handlers.open_page = ({ page }) => {
-  if (!page) return;
+  if (!page || wifi.busy || ($('clSheet').classList.contains('on') && ['rec', 'done', 'sending'].includes(cl.step))) return;
   closeAll();
+  if (page === 'home') window.dashTab?.('home');
   if (page === 'home' || page === 'close') return;
   const [main, sub] = page.split('.');
   if (main === 'work' && window.openWork) window.openWork(true, sub);   // 「打开机柜」「看看仓库同步」：直接到那一页（设计画布第 71 块）

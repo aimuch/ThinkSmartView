@@ -533,14 +533,14 @@ if (window.miApi) window.miApi.longPress($('dash'), '[data-dev]', el => window.m
 if (window.miApi && window.igApi) window.miApi.longPress($('dash'), '[data-light]', el => window.igApi.openLight(el.dataset.light));
 document.addEventListener('visibilitychange', () => document.hidden ? apply() : render());
 document.addEventListener('screenchange', e => {
-  if (on() && e.detail.view.startsWith('main/') && !e.detail.from.startsWith('main/')) render();
+  if (on() && e.detail.visible && e.detail.view.startsWith('main/') && (e.detail.view === e.detail.from || !e.detail.from.startsWith('main/'))) render();
 });
 
 let n = 0;
 setInterval(() => {
   watchTalk();
   if (!on()) { if (document.body.classList.contains('dash-on')) apply(); return; }
-  if (document.hidden || D.talk || D.tab === 'chat' || (window.screenNow && !window.screenNow().view.startsWith('main/'))) return;
+  if (D.talk || D.tab === 'chat' || !window.screenNow?.().visible || !screenNow().view.startsWith('main/')) return;
   if (++n % 2 === 0) render();
   if (n % 30 === 0) loadCost();
 }, 1000);
