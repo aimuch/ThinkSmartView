@@ -200,7 +200,3 @@ sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2
 
 # [xiaozhi-hub] 运行时生成的唤醒词回复音频缓存（core/utils/wakeup_word.py）
 main/xiaozhi-server/config/assets/wakeup_words/
-
-# 新后台（core/admin/next）的依赖；构建产物 static/next 要提交（网关不装 node）
-main/xiaozhi-server/core/admin/next/node_modules
-!main/xiaozhi-server/core/admin/next/src/lib/

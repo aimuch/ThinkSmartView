@@ -136,7 +136,7 @@ $("setup-pw").addEventListener("input", () => {   // 粗略的强度：长度、
   $("pw-meter").querySelectorAll("i").forEach((i, n) => i.classList.toggle("on", n < score));
 });
 
-// 账号菜单（侧栏底部）：界面、名称和图标、修改密码、仓库链接、新版后台（/admin/next，React + shadcn/ui）、退出登录
+// 账号菜单（侧栏底部）：界面、名称和图标、修改密码、仓库链接、退出登录
 function openAcctMenu() {
   closeAcctMenu();
   const r = $("acct-btn").getBoundingClientRect();
@@ -146,7 +146,6 @@ function openAcctMenu() {
     <button data-m="brand">名称和图标<span>${esc(brandInfo.name)}</span></button>
     <button data-m="pw">修改密码</button>
     ${brandInfo.repo_url ? `<a href="${esc(brandInfo.repo_url)}" target="_blank" rel="noopener">${esc(brandInfo.repo_label || "仓库")} ↗<span>仓库</span></a>` : ""}
-    <a href="/admin/next/#${esc(currentPage())}">新版后台<span>预览，逐页搬过去</span></a>
     <hr><button data-m="out" class="out">退出登录</button>`;
   decorateConsole(m);
   document.body.appendChild(m);
