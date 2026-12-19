@@ -151,6 +151,10 @@ class AdminHandler:
                 web.post("/admin/api/password", self.handle_password),
                 web.get("/admin/favicon", self.handle_favicon),
                 web.get("/admin/ui/{name}", self.handle_ui_script),
+                # 新后台（React + shadcn/ui，源码在 core/admin/next，构建到 static/next）；旧后台 /admin 照旧
+                web.get("/admin/next", self.handle_next),
+                web.get("/admin/next/", self.handle_next),
+                web.get("/admin/next/{path:.*}", self.handle_next),
                 web.get("/admin/logos/{name}", self.handle_logo),
                 web.get("/admin/api/brand", self.handle_brand),
                 web.post("/admin/api/brand", self.handle_brand_save),
@@ -444,6 +448,22 @@ class AdminHandler:
                 "host": request.host,
             }
         )
+
+    async def handle_next(self, request: web.Request):
+        """新后台：assets/ 下带哈希的文件长期缓存；别的路径都回 index.html（页面自己按 #页面 切换）。
+        登录和接口与旧后台共用（cookie 路径 /admin）。"""
+        root = (STATIC_DIR / "next").resolve()
+        rel = request.match_info.get("path", "")
+        if rel.startswith("assets/"):
+            path = (root / rel).resolve()
+            if path.is_file() and root in path.parents:
+                return web.FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable",
+                                                       "X-Content-Type-Options": "nosniff"})
+            raise web.HTTPNotFound()
+        index = root / "index.html"
+        if not index.is_file():
+            raise web.HTTPNotFound(text="新后台还没构建：在 core/admin/next 里运行 pnpm build")
+        return web.Response(text=index.read_text(encoding="utf-8"), content_type="text/html", headers=SECURITY_HEADERS)
 
     async def handle_ui_script(self, request: web.Request):
         """与登录页一起加载。版本更新后使用与页面匹配的脚本。"""
