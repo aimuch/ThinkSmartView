@@ -12,6 +12,7 @@ let ui = store.get(UI_KEY, UI_DEFAULT);
 // 侧栏的「Grok Bot」改成了「智能体」（设计画布第 18 块）：存过的菜单顺序、隐藏项跟着换
 ui.nav = (ui.nav || []).map((p) => (p === "grokbot" ? "agents" : p));
 ui.hidden = (ui.hidden || []).map((p) => (p === "grokbot" ? "agents" : p));
+const THEMES = { auto: ["跟随系统", "light"], light: ["浅色", "dark"], dark: ["深色", "auto"] };   // 名字、下一种
 function applyUi() {
   const r = document.documentElement;
   if (!CONTENT_WIDTHS.some(([k]) => k === ui.width)) ui.width = "fluid";
@@ -19,7 +20,8 @@ function applyUi() {
   if (ui.theme === "auto") delete r.dataset.theme; else r.dataset.theme = ui.theme;
   r.dataset.accent = ui.accent; r.dataset.width = ui.width; r.dataset.side = ui.side; r.dataset.density = ui.density;
   r.style.setProperty("--side-w", `${Math.min(SIDE_MAX, Math.max(SIDE_MIN, +ui.sideW || 232))}px`);
-  document.querySelectorAll(".sf-theme button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.th === (ui.theme || "auto"))));
+  const th = THEMES[ui.theme] ? ui.theme : "auto", tb = $("theme-btn");   // 搜索框右边的主题按钮：图标是现在的主题，点一下换下一种
+  if (tb) { tb.dataset.th = th; tb.title = `主题：${THEMES[th][0]}（点一下换${THEMES[THEMES[th][1]][0]}）`; tb.setAttribute("aria-label", tb.title); }
   const col = $("side-col"); if (col) { const rail = ui.side === "rail"; col.textContent = rail ? "››" : "‹‹"; col.title = rail ? "展开侧栏" : "收起侧栏"; }
   const nav = $("nav"), buttons = [...nav.querySelectorAll("button[data-page]")];
   const order = ui.nav.filter((p) => buttons.some((b) => b.dataset.page === p));
@@ -207,7 +209,7 @@ function renderUiDrawer(body) {
   $("tables-reset").onclick = () => { store.set(TABLE_KEY, {}); toast("表格的列宽、顺序已恢复默认"); openPage(page.name, true); };
 }
 $("ui-btn").onclick = () => openDrawer("界面", "", renderUiDrawer);
-document.querySelectorAll(".sf-theme button").forEach((b) => { b.onclick = () => saveUi({ theme: b.dataset.th }); });
+$("theme-btn").onclick = () => saveUi({ theme: THEMES[THEMES[ui.theme] ? ui.theme : "auto"][1] });
 
 // 拖动排序一组元素（菜单顺序、表格的行）：放下后按新顺序回调 data-p / data-row 的值
 function dragList(box, selector, done) {

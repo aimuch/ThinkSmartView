@@ -31,11 +31,13 @@ function ago(now, ts) {
 
 // 状态页（设计画布第 68 块）：先回答「有没有事要我管」（横幅、要处理），再看四个数字和小折线、设备、最近 24 小时、最近发生的
 let statusExtra = { latest: "", turns: {}, names: {} };
-function sparkSvg(vals, color) {
+// 小折线：每小时一个点。外面包一层 .spark-wrap，鼠标或手指停上去看那一小时的数字（竖线、圆点和提示，bindSpark）。
+// kind：dev 几台在线、turn 几句、ms 几秒、money 钱；since：第一格是几点（秒）
+function sparkSvg(vals, color, kind = "turn", since = 0, sym = "") {
   const xs = vals.map((v) => (v == null ? null : +v)), nums = xs.filter((v) => v != null);
   if (nums.length < 2) return '<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none"></svg>';
   const mx = Math.max(...nums) || 1, mn = Math.min(0, ...nums), n = xs.length - 1;
-  const y = (v) => (28 - ((v - mn) / (mx - mn || 1)) * 24).toFixed(1);
+  const yv = (v) => 28 - ((v - mn) / (mx - mn || 1)) * 24, y = (v) => yv(v).toFixed(1);
   let d = "", area = "", pen = false, first = null, last = null;
   xs.forEach((v, i) => {
     const x = ((i / n) * 100).toFixed(1);
@@ -44,7 +46,30 @@ function sparkSvg(vals, color) {
     if (first == null) first = x; last = x;
   });
   area = `${d.replace(/M/g, "L").replace(/^L/, "M")}L${last} 30 L${first} 30 Z`;
-  return `<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path d="${area}" fill="${color}" opacity=".14"/><path d="${d}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+  const data = JSON.stringify({ v: xs, y: xs.map((v) => (v == null ? null : +yv(v).toFixed(1))), k: kind, t: since, s: sym });
+  return `<div class="spark-wrap" style="--spark:${color}" data-spark="${esc(data)}">`
+    + `<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path d="${area}" fill="${color}" opacity=".14"/><path d="${d}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>`
+    + '<i class="spark-guide"></i><i class="spark-dot"></i><span class="spark-tip" role="status"></span></div>';
+}
+const SPARK_FMT = { dev: (v) => `${v} 台在线`, turn: (v) => `${v} 句`, ms: (v) => `${(v / 1000).toFixed(1)} 秒`, money: (v, sym) => `${sym}${v.toFixed(2)}` };
+function bindSpark(w) {
+  const d = JSON.parse(w.dataset.spark), n = d.v.length - 1, guide = w.querySelector(".spark-guide"), dot = w.querySelector(".spark-dot"), tip = w.querySelector(".spark-tip");
+  const show = (e) => {
+    const r = w.getBoundingClientRect(), i = Math.max(0, Math.min(n, Math.round(((e.clientX - r.left) / r.width) * n))), v = d.v[i], x = (i / n) * 100;
+    const h = new Date((d.t + i * 3600) * 1000).getHours();
+    tip.textContent = `${String(h).padStart(2, "0")}:00 · ${v == null ? "没有记录" : SPARK_FMT[d.k](v, d.s)}`;
+    guide.style.left = `${x}%`;
+    dot.hidden = v == null;
+    if (v != null) { dot.style.left = `${x}%`; dot.style.top = `${(d.y[i] / 30) * 100}%`; }
+    const half = tip.offsetWidth / 2, px = (x / 100) * r.width;   // 提示框贴到卡片边上时往里收，不出卡片
+    tip.style.left = `${Math.max(half - 8, Math.min(r.width - half + 8, px))}px`;
+    w.classList.add("on");
+    clearTimeout(w._hide);   // 手指点的：抬手时浏览器马上发 pointerleave，所以提示留 2.5 秒；手指在线上左右滑能一格格看
+    if (e.pointerType !== "mouse") w._hide = setTimeout(() => w.classList.remove("on"), 2500);
+  };
+  w.addEventListener("pointermove", show);
+  w.addEventListener("pointerdown", show);
+  w.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") w.classList.remove("on"); });
 }
 const verLess = (a, b) => { const p = (v) => String(v || "").split(".").map((x) => parseInt(x, 10) || 0); const x = p(a), y = p(b);
   for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
@@ -87,10 +112,10 @@ async function renderStatus(root) {
         <small>${live.length} / ${seen.length || 0} 台设备在线 · 环境自检 ${okChecks}/${s.checks.length} 项正常${s.turns_today ? ` · 今天说了 ${s.turns_today} 句` : ""}</small></div>
       <span class="st-chips">${att.slice(0, 4).map((a, i) => `<button class="st-chip ${a.level}" data-att="${i}">${esc(a.text.length > 14 ? a.text.slice(0, 13) + "…" : a.text)}</button>`).join("")}</span></div>
     <div class="st-kpis">
-      <div class="card st-kpi"><small>在线设备</small><b>${live.length}<i> / ${seen.length}</i></b><em>${live.some((d) => d.state === "talking") ? "有设备在对话" : live.length ? "待机中" : seen.length ? "都不在线" : "设备开机后 10 秒内出现"}</em>${sparkSvg(H.online || [], "var(--ok)")}</div>
-      <div class="card st-kpi"><small>今天说了</small><b data-count="${s.turns_today || 0}" data-unit=" 句"></b><em>所有设备、所有模型</em>${sparkSvg(s.hours || [], "var(--accent)")}</div>
-      <div class="card st-kpi"><small>说完到开始回话</small><b>${sec(lat.today)}</b><em>${lat.n ? `今天 ${lat.n} 句的中位数${lat.yesterday ? ` · 昨天 ${sec(lat.yesterday)}` : ""}` : "今天还没有记录"}</em>${sparkSvg(lat.hours || [], "#8b5cf6")}</div>
-      <div class="card st-kpi"><small>今天的费用</small><b data-count="${today}" data-pre="${esc(sym)}" data-dec="2"></b><em>本月 ${esc(sym)}${month.toFixed(2)}</em>${sparkSvg(s.spend_hours || [], "var(--warn)")}</div>
+      <div class="card st-kpi"><small>在线设备</small><b>${live.length}<i> / ${seen.length}</i></b><em>${live.some((d) => d.state === "talking") ? "有设备在对话" : live.length ? "待机中" : seen.length ? "都不在线" : "设备开机后 10 秒内出现"}</em>${sparkSvg(H.online || [], "var(--ok)", "dev", H.since || s.hours_since || 0)}</div>
+      <div class="card st-kpi"><small>今天说了</small><b data-count="${s.turns_today || 0}" data-unit=" 句"></b><em>所有设备、所有模型</em>${sparkSvg(s.hours || [], "var(--accent)", "turn", H.since || s.hours_since || 0)}</div>
+      <div class="card st-kpi"><small>说完到开始回话</small><b>${sec(lat.today)}</b><em>${lat.n ? `今天 ${lat.n} 句的中位数${lat.yesterday ? ` · 昨天 ${sec(lat.yesterday)}` : ""}` : "今天还没有记录"}</em>${sparkSvg(lat.hours || [], "#8b5cf6", "ms", H.since || s.hours_since || 0)}</div>
+      <div class="card st-kpi"><small>今天的费用</small><b data-count="${today}" data-pre="${esc(sym)}" data-dec="2"></b><em>本月 ${esc(sym)}${month.toFixed(2)}</em>${sparkSvg(s.spend_hours || [], "var(--warn)", "money", H.since || s.hours_since || 0, sym)}</div>
     </div>
     <div class="st-two">
       <div class="card st-card"><div class="st-h"><span class="sec-ib">${svgIco("dev")}</span><b>设备</b><span class="muted small">待机时每 10 秒一次心跳</span><a class="st-more" href="#devices">设备设置 ›</a></div><div id="devices"></div></div>
@@ -112,6 +137,7 @@ async function renderStatus(root) {
     </div>`;
   applyBrand();
   root.querySelectorAll("[data-count]").forEach(countUp);
+  root.querySelectorAll(".spark-wrap").forEach(bindSpark);
   root.querySelectorAll("[data-att]").forEach((b) => (b.onclick = () => { const a = att[+b.dataset.att]; if (a && a.page) location.hash = "#" + a.page; }));
   root.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = () => copyText(b.dataset.copy)));
   $("copy-ota").onclick = () => copyText(s.addresses.ota);

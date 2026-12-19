@@ -139,10 +139,11 @@ $("setup-pw").addEventListener("input", () => {   // 粗略的强度：长度、
 // 账号菜单（侧栏底部）：界面、名称和图标、修改密码、仓库链接、退出登录
 function openAcctMenu() {
   closeAcctMenu();
-  const r = $("acct-btn").getBoundingClientRect();
+  const r = $("acct-btn").getBoundingClientRect(), box = ($("acct-btn").closest(".sf-box") || $("acct-btn")).getBoundingClientRect();   // 和底部卡片左边对齐
   const m = document.createElement("div");
   m.className = "acct-menu"; m.id = "acct-menu"; m.setAttribute("role", "menu");
-  m.innerHTML = `<button data-m="ui">界面<span>主题、布局、菜单</span></button>
+  m.innerHTML = `<div class="acct-head"><b>管理员</b><small>${esc($("acct-sub").textContent)}</small></div><hr>
+    <button data-m="ui">界面<span>主题、布局、菜单</span></button>
     <button data-m="brand">名称和图标<span>${esc(brandInfo.name)}</span></button>
     <button data-m="pw">修改密码</button>
     ${brandInfo.repo_url ? `<a href="${esc(brandInfo.repo_url)}" target="_blank" rel="noopener">${esc(brandInfo.repo_label || "仓库")} ↗<span>仓库</span></a>` : ""}
@@ -150,15 +151,16 @@ function openAcctMenu() {
   decorateConsole(m);
   document.body.appendChild(m);
   const top = Math.max(8, r.top - m.offsetHeight - 6);
-  m.style.left = Math.min(r.left, innerWidth - m.offsetWidth - 8) + "px";
+  m.style.left = Math.max(8, Math.min(box.left, innerWidth - m.offsetWidth - 8)) + "px";
   m.style.top = (r.top > m.offsetHeight + 12 ? top : r.bottom + 6) + "px";
   m.querySelector('[data-m="ui"]').onclick = () => { closeAcctMenu(); $("ui-btn").click(); };
   m.querySelector('[data-m="brand"]').onclick = () => { closeAcctMenu(); openDrawer("名称和图标", "", renderBrandDrawer); };
   m.querySelector('[data-m="pw"]').onclick = () => { closeAcctMenu(); openDrawer("修改密码", "", renderPasswordDrawer); };
   m.querySelector('[data-m="out"]').onclick = () => { closeAcctMenu(); $("logout").click(); };
+  $("acct-btn").setAttribute("aria-expanded", "true");
   setTimeout(() => document.addEventListener("click", closeAcctMenuOutside), 0);
 }
-function closeAcctMenu() { const m = $("acct-menu"); if (m) m.remove(); document.removeEventListener("click", closeAcctMenuOutside); }
+function closeAcctMenu() { const m = $("acct-menu"); if (m) m.remove(); $("acct-btn").setAttribute("aria-expanded", "false"); document.removeEventListener("click", closeAcctMenuOutside); }
 function closeAcctMenuOutside(e) { if (!e.target.closest("#acct-menu")) closeAcctMenu(); }
 $("acct-btn").onclick = (e) => { e.stopPropagation(); $("acct-menu") ? closeAcctMenu() : openAcctMenu(); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAcctMenu(); });
