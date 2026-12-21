@@ -416,6 +416,24 @@
       <div class="alarm-list" id="btList"></div>
       <button class="bt-add" id="btAdd">＋ 添加手机</button>
     </div>
+    <!-- 遥控器无线麦（remote_mic.py，来自 fubin0478/thinksmart-view）：小米、Chromecast 遥控器的语音键当麦克风 -->
+    <div class="alarms-card bt-card rm-card" id="rmCard" hidden>
+      <div class="bright-head"><b>遥控器无线麦</b><span class="bright-num" id="rmSub"></span>
+        <button class="switch" id="rmSwitch" role="switch" aria-checked="false" aria-label="遥控器无线麦"><i></i></button></div>
+      <p class="opt-note" id="rmNote"></p>
+      <div class="alarm-list" id="rmFound"></div>
+      <button class="bt-add" id="rmScan">＋ 添加遥控器</button>
+      <div id="rmBound" hidden>
+        <div class="sb-row" id="rmModeRow"><span class="sb-k">怎么说</span><div class="sb-seg" id="rmMode">
+          <button data-mode="hold">按住说，松开结束</button><button data-mode="toggle">按一下开始，再按结束</button></div></div>
+        <div class="rm-keys" id="rmKeys"></div>
+        <div class="rm-pick" id="rmPick" hidden>
+          <div class="sb-seg" id="rmGesture"><button data-g="keys">按一下</button><button data-g="double">按两下</button><button data-g="long">长按</button></div>
+          <div class="sb-seg rm-acts" id="rmActs"></div>
+        </div>
+        <div class="nc-btns"><button class="upd-btn" id="rmTry">试按键</button><button class="upd-btn" id="rmForget">解除绑定</button></div>
+      </div>
+    </div>
     <div class="alarms-card ap-card" id="apCard" hidden>
       <div class="bright-head"><b>AirPlay 隔空播放</b><span class="bright-num" id="apSub"></span>
         <button class="switch" id="apSwitch" role="switch" aria-checked="false" aria-label="AirPlay"><i></i></button></div>
@@ -430,6 +448,14 @@
         <button class="upd-btn" id="apNameSave">改名</button>
       </div>
       <button class="upd-btn pri" id="apInstall" hidden>安装</button>
+      <div class="ap-mirror" id="apMirror" hidden>
+        <div class="bright-head"><b>屏幕镜像</b><span class="bright-num" id="apMirSub"></span>
+          <button class="switch" id="apMirSwitch" role="switch" aria-checked="false" aria-label="屏幕镜像"><i></i></button></div>
+        <p class="opt-note" id="apMirNote"></p>
+        <div class="ap-prog" id="apMirProg" hidden><i></i></div>
+        <button class="upd-btn pri" id="apMirInstall" hidden>安装屏幕镜像</button>
+        <button class="upd-btn" id="apMirStop" hidden>停止投屏</button>
+      </div>
     </div>
     <div class="opt">
       <div class="opt-text">

@@ -107,7 +107,7 @@ document.addEventListener('click', e => {
 });
 
 /* ---------------- 专注 ---------------- */
-const SOUND_NAME = { rain: '🌧 雨声', birds: '🐦 鸟叫', ocean: '🌊 海浪', fan: '🌀 风扇', white: '〰 白噪音' };
+const SOUND_NAME = { rain: '🌧 雨声', birds: '🐦 鸟叫', ocean: '🌊 海浪', fan: '🌀 风扇', white: '〰 白噪音', pink: '〰 粉红噪音', brown: '〰 褐噪音' };
 let fzTimer = null;
 const mmss = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -322,7 +322,31 @@ function renderAirPlay() {
     $('apClient').textContent = a.client ? `${a.client} 正在放` : '';
   }
   if (!apNameEditing) { $('apName').value = a.custom_name || ''; $('apName').placeholder = a.default_name; }
+  renderMirror(a, ready);
 }
+// 屏幕镜像（UxPlay，mirror.py；想法来自 fubin0478/thinksmart-view）：AirPlay 开着才显示；第一次要联网装几个软件包
+function renderMirror(a, ready) {
+  const m = a.mirror || {};
+  const shown = !!(m.available && ready && a.enabled);
+  $('apMirror').hidden = !shown;
+  if (!shown) return;
+  const ok = m.installed && !m.installing;
+  $('apMirSwitch').hidden = !ok;
+  $('apMirSwitch').setAttribute('aria-checked', String(!!m.enabled));
+  $('apMirror').classList.toggle('off', ok && !m.enabled);
+  $('apMirSub').textContent = m.installing ? '正在安装…' : !m.installed ? '还没装' : m.active ? '正在投屏' : m.enabled ? `显示为「${m.name}」` : '';
+  $('apMirProg').hidden = !m.installing;
+  $('apMirInstall').hidden = m.installed || m.installing;
+  $('apMirStop').hidden = !m.active;
+  $('apMirNote').textContent = m.error ? `出错了：${m.error}` : m.note ? m.note
+    : m.installing ? '从 Ubuntu 软件源下载约 300 MB，几分钟。装的时候别断电。'
+    : !m.installed ? 'iPhone、iPad、Mac 的画面可以投到这台设备上，看照片、视频、网页都行。要先联网装几个软件包（约 300 MB，装一次就好）。'
+    : !m.enabled ? '打开后，iPhone 控制中心的「屏幕镜像」里就能选这台设备。'
+    : `在 iPhone 控制中心点「屏幕镜像」，选「${m.name}」。在手机上点「停止镜像」或对小麦说「停止投屏」结束。`;
+}
+$('apMirSwitch').addEventListener('click', () => apPost({ mirror: !(ui.airplay && ui.airplay.mirror && ui.airplay.mirror.enabled) }));
+$('apMirInstall').addEventListener('click', () => apPost({ mirror_install: true }));
+$('apMirStop').addEventListener('click', () => apPost({ mirror_stop: true }));
 function renderApPop(playing) {
   const a = ui.airplay || {};
   if (!playing) { $('apPop').hidden = true; return; }

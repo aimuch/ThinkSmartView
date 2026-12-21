@@ -2,18 +2,30 @@
 # AirPlay (design board 49): install shairport-sync (3.3.8 on Ubuntu 24.04: classic AirPlay, MIT) from the
 # Ubuntu archive the first time the page's 「安装」 is pressed. Online updates never install packages,
 # so this is the one place that does, and only this package. The client runs it with sudo -n.
-#   thinksmart-airplay-install status|install|on|off
+#   thinksmart-airplay-install status|install|on|off|mirror-status|mirror-install
 # Prints one JSON line: {"installed": bool, "version": "..."}. The package's own system service is
 # disabled: the client starts shairport-sync itself (output to stdout, into its background channel)
 # only while 设置 › 网络 › AirPlay is on. The image masks avahi-daemon (mDNS, which AirPlay needs to be
 # found); install unmasks it without enabling it, and on/off start and stop it with the switch.
+# Screen mirroring (UxPlay, /usr/local/bin/uxplay from this layer; idea and settings from fubin0478/thinksmart-view,
+# GPL-3.0): mirror-install adds what UxPlay needs from the archive (waylandsink and h264parse in plugins-bad, pulsesink,
+# libplist, avahi's dns_sd compatibility library; about 300 MB), also only when the page asks for it.
 # (idea from fubin0478/thinksmart-view, MIT)
 set -u
+MIRROR_PKGS="gstreamer1.0-plugins-bad gstreamer1.0-pulseaudio gstreamer1.0-libav libplist-2.0-4 libavahi-compat-libdnssd1"
+mirror_status() {
+    missing=""
+    for p in $MIRROR_PKGS; do
+        dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'ok installed' || missing="$missing $p"
+    done
+    if [ -z "$missing" ] && [ -x /usr/local/bin/uxplay ]; then echo '{"installed": true}'; else echo '{"installed": false}'; fi
+}
 AVAHI_CONF=/etc/avahi/avahi-daemon.conf
 # the base image's avahi publishes nothing (disable-publishing=yes); AirPlay must publish its service
 allow_publishing() {
-    if grep -q '^disable-publishing=yes' "$AVAHI_CONF" 2>/dev/null; then
-        sed -i 's/^disable-publishing=yes/disable-publishing=no/' "$AVAHI_CONF"
+    # disable-user-service-publishing: UxPlay and shairport-sync register as an ordinary user
+    if grep -Eq '^[[:space:]]*disable-(user-service-)?publishing[[:space:]]*=[[:space:]]*yes' "$AVAHI_CONF" 2>/dev/null; then
+        sed -i -E 's/^[[:space:]]*(disable-(user-service-)?publishing)[[:space:]]*=[[:space:]]*yes/\1=no/' "$AVAHI_CONF"
         systemctl try-restart avahi-daemon.service >/dev/null 2>&1 || true
     fi
 }
@@ -45,5 +57,16 @@ case "${1:-}" in
     off)
         systemctl stop avahi-daemon.service avahi-daemon.socket >/dev/null 2>&1 || true
         status ;;
-    *) echo "usage: thinksmart-airplay-install status|install|on|off" >&2; exit 2 ;;
+    mirror-status) mirror_status ;;
+    mirror-install)
+        export DEBIAN_FRONTEND=noninteractive
+        [ -x /usr/local/bin/uxplay ] || { echo '系统层里还没有 UxPlay' >&2; exit 1; }
+        apt-get update -qq >&2 || { echo '没连上 Ubuntu 软件源' >&2; exit 1; }
+        # shellcheck disable=SC2086
+        apt-get install -y -qq --no-install-recommends $MIRROR_PKGS >&2 || { echo '没装上屏幕镜像要的软件包' >&2; exit 1; }
+        apt-get clean
+        rm -rf /var/lib/apt/lists/*      # the image keeps no package lists (image/device-setup.sh)
+        allow_publishing
+        mirror_status ;;
+    *) echo "usage: thinksmart-airplay-install status|install|on|off|mirror-status|mirror-install" >&2; exit 2 ;;
 esac

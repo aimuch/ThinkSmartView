@@ -309,6 +309,124 @@ $('btList').addEventListener('click', e => {
   btPost({ remove: b.dataset.addr }).then(r => { if (r && r.ok !== false) toast('已忘记，这台手机要重新配对才能连'); });
 });
 
+/* ---- 遥控器无线麦（remote_mic.py，来自 fubin0478/thinksmart-view） ---- */
+const rm = { key: null, gesture: 'keys', learnUntil: 0, armedUntil: 0 };
+const rmLearning = () => Date.now() < rm.learnUntil;
+const rmName = k => (ui.remote.labels[k] || `按键 ${k.slice(4)}`);
+function renderRemote() {
+  const r = ui.remote;
+  $('rmCard').hidden = !r || !r.available;
+  if (!r) return;
+  const p = r.profile, on = r.enabled;
+  $('rmSwitch').setAttribute('aria-checked', String(on));
+  $('rmCard').classList.toggle('off', !on);
+  $('rmSub').textContent = on && r.paired ? (r.battery != null && r.ready ? `电量 ${r.battery}% · ` : '') + r.models[r.model] : '';
+  let note;
+  if (!on) note = '用小米蓝牙遥控器 2、2 Pro 或 Chromecast 遥控器的语音键和小麦说话，别的键能放歌、翻页、调音量。';
+  else if (!r.bt_on) note = '蓝牙关着，打开上面的「蓝牙音箱」才能用。';
+  else if (r.pairing) note = '正在配对，别松开遥控器…';
+  else if (r.scanning) note = '遥控器靠近设备，同时按住：小米按「主页」和「菜单」，Chromecast 按「主页」和「返回」，直到下面出现它。';
+  else if (!r.paired) note = '遥控器先和电视、盒子断开，再点「添加遥控器」。';
+  else if (rmLearning()) note = '按一下遥控器的任意键，下面对应的那个会亮。这时按键只试、不做事。';
+  else if (r.recording) note = '在听你说…';
+  else if (!r.ready) note = '遥控器没连着，按一下它的任意键就会连上。';
+  else note = (p.mode === 'toggle' ? '按一下语音键开始说，再按一下结束。' : '按住语音键说话，松开就发出去。') + '点下面的键可以改它做什么。';
+  if (on && r.error) note = `${r.error}。${note}`;
+  $('rmNote').textContent = note;
+  $('rmFound').innerHTML = on && r.scanning ? r.found.map(f =>
+    `<div class="al phone"><i>遥控</i><div class="al-text"><b>${esc(f.name)}</b><span>搜到了</span></div><button class="al-del" data-id="${esc(f.id)}">配对</button></div>`).join('') : '';
+  $('rmScan').hidden = r.paired;
+  const busy = r.scanning || r.pairing;
+  $('rmScan').classList.toggle('on', busy);
+  $('rmScan').textContent = busy ? '停止' : '＋ 添加遥控器';
+  $('rmBound').hidden = !r.paired;
+  if (!r.paired) { rm.key = null; return; }
+  $('rmModeRow').hidden = r.model !== 'chromecast';
+  $('rmMode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.mode === p.mode));
+  const keys = Object.keys(p.keys);
+  if (rmLearning() && r.key && !keys.includes(r.key)) keys.push(r.key);   // 没见过的键：试出来就能给它安排
+  if (rm.key && !keys.includes(rm.key)) keys.push(rm.key);
+  $('rmKeys').innerHTML = keys.map(k => {
+    const more = [p.double[k] && `两下 ${r.actions[p.double[k]]}`, p.long[k] && `长按 ${r.actions[p.long[k]]}`].filter(Boolean);
+    return `<button data-key="${esc(k)}" class="${k === rm.key ? 'on' : ''}${rmLearning() && k === r.key ? ' hit' : ''}"><b>${esc(rmName(k))}</b>` +
+           `${[r.actions[p.keys[k] || 'none'], ...more].map(x => `<span>${esc(x)}</span>`).join('')}</button>`;
+  }).join('');
+  $('rmPick').hidden = !rm.key;
+  if (rm.key) {
+    const voice = rm.key === 'voice';
+    if (voice) rm.gesture = 'keys';
+    $('rmGesture').hidden = voice;
+    $('rmGesture').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.g === rm.gesture));
+    const now = p[rm.gesture][rm.key] || 'none';
+    $('rmActs').innerHTML = Object.entries(r.actions).filter(([a]) => a !== 'talk' || voice)
+      .map(([a, name]) => `<button data-act="${a}" class="${a === now ? 'on' : ''}">${esc(name)}</button>`).join('');
+  }
+  $('rmTry').textContent = rmLearning() ? '不试了' : '试按键';
+  $('rmForget').textContent = Date.now() < rm.armedUntil ? '再点一次解除' : '解除绑定';
+}
+function setRemote(r) {
+  ui.remote = r;
+  rm.learnUntil = r && r.learning ? Date.now() + r.learning * 1000 : 0;
+  if (rm.learnUntil) setTimeout(renderRemote, r.learning * 1000 + 100);
+  renderRemote();
+}
+async function rmPost(body) {
+  if (DEMO !== null) {
+    const r = ui.remote;
+    if (body.action === 'enable') r.enabled = body.on;
+    if (body.action === 'save') Object.assign(r.profile, body.profile);
+    if (body.action === 'learn') r.learning = body.on ? 15 : 0;
+    if (body.action === 'forget') r.paired = false;
+    if (body.action === 'scan') r.scanning = true;
+    if (body.action === 'cancel') r.scanning = false;
+    if (body.action === 'pair') Object.assign(r, { paired: true, scanning: false });
+    setRemote(r);
+    return { ok: true };
+  }
+  const res = await postJson('/api/remote-mic', body);
+  if (res && res.remote) setRemote(res.remote);
+  return res;
+}
+$('rmSwitch').addEventListener('click', () => rmPost({ action: 'enable', on: !ui.remote.enabled }));
+$('rmScan').addEventListener('click', () => rmPost({ action: ui.remote.scanning || ui.remote.pairing ? 'cancel' : 'scan' }));
+$('rmFound').addEventListener('click', e => {
+  const b = e.target.closest('[data-id]');
+  if (b) rmPost({ action: 'pair', id: b.dataset.id });
+});
+$('rmMode').addEventListener('click', e => {
+  const b = e.target.closest('[data-mode]');
+  if (b) rmPost({ action: 'save', profile: { mode: b.dataset.mode } });
+});
+$('rmKeys').addEventListener('click', e => {
+  const b = e.target.closest('[data-key]');
+  if (!b) return;
+  rm.key = rm.key === b.dataset.key ? null : b.dataset.key;
+  rm.gesture = 'keys';
+  renderRemote();
+});
+$('rmGesture').addEventListener('click', e => {
+  const b = e.target.closest('[data-g]');
+  if (b) { rm.gesture = b.dataset.g; renderRemote(); }
+});
+$('rmActs').addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (!b || !rm.key) return;
+  const p = ui.remote.profile, set = { [rm.gesture]: { ...p[rm.gesture], [rm.key]: b.dataset.act } };
+  if (rm.gesture !== 'keys' && !(rm.key in p.keys)) set.keys = { ...p.keys, [rm.key]: 'none' };   // 先有单击才能有双击、长按
+  rmPost({ action: 'save', profile: set });
+});
+$('rmTry').addEventListener('click', () => rmPost({ action: 'learn', on: !rmLearning() }));
+$('rmForget').addEventListener('click', () => {
+  if (Date.now() >= rm.armedUntil) {
+    rm.armedUntil = Date.now() + 4000;
+    renderRemote();
+    setTimeout(renderRemote, 4100);
+    return;
+  }
+  rm.armedUntil = 0;
+  rmPost({ action: 'forget' });
+});
+
 // 没连上网络：连续两次（约 30 秒）读不到地址，首页顶部出提示条，点一下打开选 Wi‑Fi（上游 image issue #5）
 const net = { misses: 0 };
 async function watchNetwork() {

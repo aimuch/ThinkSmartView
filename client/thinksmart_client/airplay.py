@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from . import bg
+from .mirror import Mirror
 from .audio import OUT_RATE
 
 log = logging.getLogger(__name__)
@@ -26,6 +27,7 @@ INSTALLER = '/usr/local/sbin/thinksmart-airplay-install'
 RATE = 44100
 CHUNK = RATE // 50 * 4          # 20 ms of 16-bit stereo
 RESTART_AFTER = 5               # seconds before starting shairport-sync again after it died
+MDNS_AGAIN = 60       # 秒：隔这么久才再去弄一次 avahi
 PLAYING_GAP = 2.0               # no sound for this long: not playing any more
 NAME_MAX = 30
 CONF = Path('~/.cache/thinksmart-client/airplay.conf').expanduser()
@@ -190,6 +192,9 @@ class AirPlay:
         self.on_start = None                  # 开始放的时候（app.py：本机的歌先停下，让给手机）
         self._paused_at = 0.0
         self._resampler = None
+        self.mirror = Mirror(self._changed, settings)   # 屏幕镜像（UxPlay）：跟着这里的总开关和名字走
+        self.mirror.on_mdns_lost = self._mdns_again
+        self._mdns_at = None
 
     @property
     def available(self):
@@ -199,7 +204,7 @@ class AirPlay:
         return self.name or default_name(self.device_name)
 
     def saved(self):
-        return {'enabled': self.enabled, 'name': self.name}
+        return {'enabled': self.enabled, 'name': self.name, **self.mirror.saved()}
 
     def playing(self):
         return time.monotonic() < self.playing_until
@@ -214,7 +219,8 @@ class AirPlay:
                 'session': bool(self.session), 'paused': bool(self.session and self.paused and not playing),
                 'can_control': bool(shown and self.controllable()),
                 'client': shown and self.now.get('client') or '', 'title': shown and t.title or '',
-                'artist': shown and t.artist or '', 'lyric': playing and t.lyric or '', 'error': self.error}
+                'artist': shown and t.artist or '', 'lyric': playing and t.lyric or '', 'error': self.error,
+                'mirror': self.mirror.view()}
 
     # ---- 在设备上遥控手机（DACP，fubin0478/thinksmart-view 的 issue #4）：shairport-sync 的元数据里有手机的地址、
     #      遥控端口和 Active-Remote，往那里发 ctrl-int 命令，手机就暂停、下一首 ----
@@ -303,9 +309,21 @@ class AirPlay:
             log.warning('airplay: avahi %s: %s', on, err.decode(errors='replace').strip()[:200])
         return proc.returncode == 0
 
+    async def _mdns_again(self):
+        """UxPlay 说没登记上：把 avahi 再开好一次。一分钟最多一次，免得 avahi 真坏了时反复重启。"""
+        now = time.monotonic()
+        if self._mdns_at is not None and now - self._mdns_at < MDNS_AGAIN:
+            return False
+        self._mdns_at = now
+        return await self._mdns(True)
+
     # ---- 开关、名字 ----
 
-    async def set(self, enabled=None, name=None):
+    async def set(self, enabled=None, name=None, mirror=None):
+        if mirror is not None:
+            if mirror and not self.mirror.installed:
+                raise ValueError('先装好屏幕镜像')
+            self.mirror.enabled = bool(mirror)
         restart = False
         if name is not None:
             new = clean_name(name)
@@ -322,8 +340,13 @@ class AirPlay:
                 self.start()
             elif enabled is False:
                 await self._mdns(False)
+        self.apply_mirror()
         self._changed()
         return self.view()
+
+    def apply_mirror(self):
+        """屏幕镜像跟着 AirPlay：总开关开着、装好了、自己也开着才跑；名字是「<AirPlay 的名字> 投屏」。"""
+        self.mirror.apply(self.enabled and self.installed, self.shown_name())
 
     async def set_device_name(self, device_name):
         """网关后台给这台设备起的名字到了（/kiosk/today）：没自己改过名字时用「小麦·<名字>」。"""
@@ -334,11 +357,13 @@ class AirPlay:
         if not self.name and self.proc:
             await self.stop()
             self.start()
+        self.apply_mirror()
         self._changed()
 
     # ---- 跑 shairport-sync ----
 
     def start(self):
+        self.apply_mirror()
         if self.task and not self.task.done():
             return
         self.task = bg.spawn(self._run(), name='airplay')

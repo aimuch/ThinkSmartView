@@ -178,21 +178,161 @@ async def _get_json(session, url, timeout=2.0, max_bytes=262144, etag_box=None):
         return None
 
 
-async def _post_json(session, url, body, timeout=5.0, headers=None):
+async def _post_json(session, url, body, timeout=5.0, headers=None, max_bytes=65536):
     try:
         async with session.post(url, json=body, headers=headers or {}, timeout=aiohttp.ClientTimeout(total=timeout)) as r:
-            raw = await _read_bounded(r.content, 65536)
+            raw = await _read_bounded(r.content, max_bytes)
             try:
-                data = json.loads(raw.decode('utf-8')) if raw and len(raw) <= 65536 else None
+                data = json.loads(raw.decode('utf-8')) if raw and len(raw) <= max_bytes else None
             except ValueError:
                 data = None
             return r.status, data if isinstance(data, dict) else None
+    except asyncio.TimeoutError:
+        return 504, None
     except Exception:
         return 0, None
 
 
 
-# 倒数日 / 纪念日 / 生日（CountdownStore，上游 3150-3949 行）用到农历
+
+def _tz_key(tz=None) -> str:
+    """时区的 IANA 名字（上游走 thinksmart_tz；这里没有那个模块）。"""
+    tz_obj = LOCAL_TZ if tz is None else tz
+    return getattr(tz_obj, 'key', None) or str(tz_obj)
+
+
+async def qweather_jwt_fast():
+    """和风天气的 JWT：这里不用和风（weather_credentials 是空的），潮汐的实时天气走 Open-Meteo。"""
+    return None
+
+
+def qweather_headers(_key):
+    return {}, ''
+
+
+def _make_local_dt(day: dt.date, h: int, m: int, tz, s: int = 0, us: int = 0) -> dt.datetime:
+    cand = dt.datetime(day.year, day.month, day.day, h, m, s, us, fold=0, tzinfo=tz)
+    try:
+        return cand.astimezone(dt.timezone.utc).astimezone(tz)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return cand
+
+
+OM_FORECAST_URL = os.environ.get('HOME_OPEN_METEO_FORECAST_URL', 'https://api.open-meteo.com/v1/forecast')
+
+
+_SHARED_SSL_CTX = None
+
+
+def _get_ssl_ctx():
+    global _SHARED_SSL_CTX
+    if _SHARED_SSL_CTX is None:
+        import ssl
+        _SHARED_SSL_CTX = ssl.create_default_context()
+    return _SHARED_SSL_CTX
+
+
+def _finite_float(val) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+_OM_WMO_MAP = {
+    0: ('晴', '100', '150'),
+    1: ('晴间多云', '101', '151'),
+    2: ('多云', '101', '151'),
+    3: ('阴', '104', '104'),
+    45: ('雾', '501', '501'),
+    48: ('雾凇', '501', '501'),
+    51: ('毛毛雨', '309', '309'),
+    53: ('毛毛雨', '309', '309'),
+    55: ('小雨', '305', '305'),
+    56: ('冻雨', '313', '313'),
+    57: ('冻雨', '313', '313'),
+    61: ('小雨', '305', '305'),
+    63: ('中雨', '306', '306'),
+    65: ('大雨', '307', '307'),
+    66: ('冻雨', '313', '313'),
+    67: ('冻雨', '313', '313'),
+    71: ('小雪', '400', '400'),
+    73: ('中雪', '401', '401'),
+    75: ('大雪', '402', '402'),
+    77: ('米雪', '400', '400'),
+    80: ('阵雨', '300', '350'),
+    81: ('阵雨', '300', '350'),
+    82: ('强阵雨', '301', '351'),
+    85: ('阵雪', '407', '457'),
+    86: ('大阵雪', '407', '457'),
+    95: ('雷阵雨', '302', '302'),
+    96: ('雷阵雨冰雹', '304', '304'),
+    99: ('雷阵雨冰雹', '304', '304'),
+}
+_OM_WIND_DIRS = ('北风', '东北风', '东风', '东南风', '南风', '西南风', '西风', '西北风')
+_OM_BEAUFORT = (1, 6, 12, 20, 29, 39, 50, 62, 75, 89, 103, 118)
+
+
+def _om_wmo_info(code, *, is_day: bool = True, precip_mm=None, is_daily: bool = False) -> tuple[str, str]:
+    cf = _finite_float(code)
+    if cf is None:
+        return '多云', ('101' if is_day else '151')
+    ci = int(cf)
+    # Open-Meteo daily code reflects the most severe hour; avoid labeling 0.1 mm trace drizzle as rain.
+    if is_daily and ci in (51, 53, 55, 61, 80) and precip_mm is not None:
+        pm = _finite_float(precip_mm)
+        if pm is not None:
+            if pm < 0.3:
+                return '多云', ('101' if is_day else '151')
+            if pm < 1.0:
+                return '零星小雨', '309'
+    txt, d_ic, n_ic = _OM_WMO_MAP.get(ci, ('多云', '101', '151'))
+    return txt, (d_ic if is_day else n_ic)
+
+
+def _om_wind_dir(deg) -> str:
+    d = _finite_float(deg)
+    if d is None:
+        return ''
+    return _OM_WIND_DIRS[round(d / 45.0) % 8]
+
+
+def _om_wind_scale(kmh) -> str:
+    v = _finite_float(kmh)
+    if v is None:
+        return ''
+    v = max(0.0, v)
+    lvl = next((i for i, top in enumerate(_OM_BEAUFORT) if v < top), 12)
+    return str(lvl)
+
+
+def _om_wind_pair(deg, kmh) -> tuple[str, str]:
+    sc = _om_wind_scale(kmh)
+    if sc == '0':
+        return '无风', '0'
+    return _om_wind_dir(deg), sc
+
+
+def _om_num_str(val, digits: int = 0, lim: int = 6) -> str:
+    if val is None or isinstance(val, bool):
+        return ''
+    f = _finite_float(val)
+    if f is None:
+        return ''
+    if digits <= 0:
+        iv = int(round(f))
+        return str(0 if iv == 0 else iv)[:lim]
+    rv = round(f, digits)
+    if rv == 0:
+        rv = 0.0
+    return f'{rv:.{digits}f}'[:lim]
+
+
+
+# 倒数日 / 纪念日 / 生日（CountdownStore，上游 4563-5362 行）用到农历
 import calendar as _pycal   # noqa: E402
 from .lunar_python import Lunar, LunarMonth, LunarYear, Solar   # noqa: E402
 _ORIG_SOLAR = Solar
@@ -372,7 +512,7 @@ def parse_lunar_spec(raw) -> tuple:
 
 
 def convert_calendar_preview(cal: str, y: int, m: int, d: int, is_leap: bool = False, today: dt.date = None, yearly_rule: bool = False) -> dict:
-    today = today or dt.datetime.now(LOCAL_TZ).date()
+    today = today or dt.datetime.now(_local_tz()).date()
     y = max(1920, min(2099, int(y)))
     m = max(1, min(12, int(m)))
     if cal == 'lunar':
@@ -509,7 +649,7 @@ def _cd_span_and_progress(kind: str, days: int, today: dt.date, target_iso: str,
         created_d = today
         if created_at and created_at > 946684800:
             try:
-                created_d = dt.datetime.fromtimestamp(created_at, LOCAL_TZ).date()
+                created_d = dt.datetime.fromtimestamp(created_at, _local_tz()).date()
             except (OSError, OverflowError, ValueError):
                 created_d = today
         tgt_d = dt.date.fromisoformat(target_iso)
@@ -809,7 +949,7 @@ class CountdownStore:
             rec['lunar_day'] = ld_i
             rec['lunar_leap'] = bool(payload.get('lunar_leap'))
 
-        today = dt.datetime.now(LOCAL_TZ).date()
+        today = dt.datetime.now(_local_tz()).date()
         with self.lock:
             self._sync_disk_locked()
             existing_idx = next((i for i, x in enumerate(self.items) if x['id'] == rec['id']), None)
@@ -848,7 +988,7 @@ class CountdownStore:
     def set_pin(self, cid: str, pinned=None) -> dict:
         if not isinstance(cid, str) or not re.fullmatch(r'[0-9a-f]{12}', cid):
             raise ValueError('条目 ID 无效')
-        today = dt.datetime.now(LOCAL_TZ).date()
+        today = dt.datetime.now(_local_tz()).date()
         with self.lock:
             self._sync_disk_locked()
             target = next((x for x in self.items if x['id'] == cid), None)
@@ -874,7 +1014,7 @@ class CountdownStore:
     def remove(self, cid: str) -> dict:
         if not isinstance(cid, str) or not re.fullmatch(r'[0-9a-f]{12}', cid):
             raise ValueError('条目 ID 无效')
-        today = dt.datetime.now(LOCAL_TZ).date()
+        today = dt.datetime.now(_local_tz()).date()
         with self.lock:
             self._sync_disk_locked()
             target = next((x for x in self.items if x['id'] == cid), None)
@@ -888,7 +1028,7 @@ class CountdownStore:
             return _enrich_cd(target, today)
 
     def clear_expired(self, today: dt.date = None) -> int:
-        today = today or dt.datetime.now(LOCAL_TZ).date()
+        today = today or dt.datetime.now(_local_tz()).date()
         today_iso = today.isoformat()
         with self.lock:
             self._sync_disk_locked()
@@ -902,7 +1042,7 @@ class CountdownStore:
             return removed_n
 
     def list_enriched(self, today: dt.date = None) -> list:
-        today = today or dt.datetime.now(LOCAL_TZ).date()
+        today = today or dt.datetime.now(_local_tz()).date()
         use_memo = (Solar is _ORIG_SOLAR and Lunar is not None) or Solar is None
         with self.lock:
             self._sync_disk_locked()
@@ -919,7 +1059,7 @@ class CountdownStore:
         return out
 
     def state_summary(self, today: dt.date = None) -> dict:
-        today = today or dt.datetime.now(LOCAL_TZ).date()
+        today = today or dt.datetime.now(_local_tz()).date()
         with self.lock:
             self._sync_disk_locked()
             key = (today.isoformat(), self.version)
@@ -1102,6 +1242,7 @@ def register(app, hub_http=None):
     countdowns = CountdownStore(STATE / 'countdowns.json')
     cd_conv_memo = {}
     toolbox_reapers = []
+    toolbox_inflight_dicts = []
 
     async def _toolbox_session(app_):
         app_[SESSION] = aiohttp.ClientSession(trust_env=False)
@@ -1194,7 +1335,7 @@ def register(app, hub_http=None):
         return None
 
     async def get_countdowns(request):
-        today = dt.datetime.now(LOCAL_TZ).date()
+        today = dt.datetime.now(_local_tz()).date()
         countdowns.sync_disk()
         return _memo_resp(request, cd_memo, (today.isoformat(), countdowns.version),
                           lambda: {'ok': True, 'today': today.isoformat(), 'family': list(FAMILY),
@@ -1203,7 +1344,7 @@ def register(app, hub_http=None):
     async def get_countdown_convert(request):
         raw_cal = (request.query.get('cal') or request.query.get('calendar') or '').strip().lower()
         cal = 'lunar' if raw_cal == 'lunar' else 'solar'
-        today = dt.datetime.now(LOCAL_TZ).date()
+        today = dt.datetime.now(_local_tz()).date()
         raw_y = request.query.get('y') if 'y' in request.query else request.query.get('year')
         raw_m = request.query.get('m') if 'm' in request.query else request.query.get('month')
         raw_d = request.query.get('d') if 'd' in request.query else request.query.get('day')
@@ -1274,7 +1415,7 @@ def register(app, hub_http=None):
         body = await body_of(request)
         if body.get('clear_expired') is True:
             try:
-                removed_count = await _io(countdowns.clear_expired, dt.datetime.now(LOCAL_TZ).date())
+                removed_count = await _io(countdowns.clear_expired, dt.datetime.now(_local_tz()).date())
             except OSError:
                 return web.json_response({'ok': False, 'error': '清理失败，请稍后重试'}, status=503)
             _forget_state()
@@ -1298,7 +1439,7 @@ def register(app, hub_http=None):
         body = await body_of(request)
         act = str(body.get('action') or 'list').strip().lower()
         want_open = bool(body.get('open_ui')) or act in ('open', 'open_ui', 'show')
-        today = dt.datetime.now(LOCAL_TZ).date()
+        today = dt.datetime.now(_local_tz()).date()
         try:
             if act in ('close', 'hide', 'back', 'exit'):
                 countdowns.trigger_close_ui()
@@ -1312,6 +1453,13 @@ def register(app, hub_http=None):
                 tail = f'最近一条是{_cd_spoken_desc(top)}。' if top else '目前还没有添加倒数日，可以在屏幕上点击新建。'
                 return web.json_response({'ok': True, 'open_ui': True, 'text': f'好的，已在屏幕上打开倒数日页面。{tail}'})
 
+            def _cd_brief(e: dict) -> dict:
+                return {
+                    k: e.get(k)
+                    for k in ('id', 'title', 'date', 'target_date', 'days', 'kind', 'pinned', 'who')
+                    if e.get(k) not in (None, '')
+                }
+
             if act in ('list', 'query', 'check', 'get'):
                 if want_open:
                     countdowns.trigger_open_ui()
@@ -1319,33 +1467,41 @@ def register(app, hub_http=None):
                 items = countdowns.list_enriched(today)
                 kw = ' '.join(str(body.get('keyword') or body.get('title') or '').split())
                 if not items:
-                    return web.json_response({'ok': True, 'text': '家里目前还没有添加倒数日或纪念日，可以对我说“帮我记个倒数日”'})
+                    return web.json_response({'ok': True, 'items': [], 'text': '家里目前还没有添加倒数日或纪念日，可以对我说“帮我记个倒数日”'})
                 if kw:
                     cat_alias = {'生日': 'birthday', '考试': 'exam', '纪念日': 'anniv', '正数日': 'countup'}
                     hits = [e for e in items if kw in e['title'] or (e['who'] and kw in e['who'])
                             or (cat_alias.get(kw) and (e['category'] == cat_alias[kw] or e['kind'] == cat_alias[kw]))]
                     if hits:
-                        return web.json_response({'ok': True, 'text': '；'.join(_cd_spoken_desc(e) for e in hits[:5])})
+                        return web.json_response({'ok': True, 'items': [_cd_brief(e) for e in hits[:12]], 'text': '；'.join(_cd_spoken_desc(e) for e in hits[:5])})
                     names = '、'.join(f'「{e["title"]}」' for e in items[:5])
-                    return web.json_response({'ok': True, 'text': f'家里还没有记「{kw}」；目前记着的有：{names}'})
+                    return web.json_response({'ok': True, 'items': [_cd_brief(e) for e in items[:12]], 'text': f'家里还没有记「{kw}」；目前记着的有：{names}'})
                 active = [e for e in items if e['kind'] == 'countup' or e['days'] >= 0] or items
                 desc = '；'.join(_cd_spoken_desc(e) for e in active[:5])
                 more = f'；一共 {len(items)} 条，可以在屏幕倒数日页面查看全部' if len(items) > 5 else ''
-                return web.json_response({'ok': True, 'text': f'家里记着的日子：{desc}{more}'})
+                return web.json_response({'ok': True, 'items': [_cd_brief(e) for e in active[:12]], 'text': f'家里记着的日子：{desc}{more}'})
 
             if act in ('add', 'create', 'set', 'update', 'edit', 'modify'):
-                title = ' '.join(str(body.get('title') or body.get('keyword') or '').split())
+                existing_items = countdowns.list_enriched(today)
+                cid_in = str(body.get('id') or '').strip()
+                title_raw = ' '.join(str(body.get('title') or '').split())
                 kw_match = ' '.join(str(body.get('keyword') or '').split())
+                matched_existing = None
+                if cid_in:
+                    matched_existing = next((e for e in existing_items if e['id'] == cid_in), None)
+                    if matched_existing is None:
+                        return web.json_response({'ok': False, 'text': f'未找到 ID 为 {cid_in} 的倒数日'})
+                title = title_raw or (matched_existing['title'] if matched_existing is not None else kw_match)
                 if not title:
                     return web.json_response({'ok': False, 'text': '要记什么日子呢？请告诉我名称和日期'})
-                existing_items = countdowns.list_enriched(today)
-                matched_existing = next((e for e in existing_items if e['title'] == title), None)
+                if matched_existing is None:
+                    matched_existing = next((e for e in existing_items if e['title'] == title), None)
                 if matched_existing is None and act in ('update', 'edit', 'modify'):
                     probe_kw = kw_match or title
                     sub_hits = [e for e in existing_items if probe_kw and (probe_kw in e['title'] or e['title'] in probe_kw)]
                     if len(sub_hits) == 1:
                         matched_existing = sub_hits[0]
-                        if not body.get('title') or body.get('title') == probe_kw:
+                        if not title_raw or title_raw == probe_kw:
                             title = matched_existing['title']
                     elif len(sub_hits) > 1:
                         names = '、'.join(f"「{e['title']}」" for e in sub_hits[:4])
@@ -1470,12 +1626,32 @@ def register(app, hub_http=None):
 
             if act in ('delete', 'remove', 'cancel'):
                 items = countdowns.list_enriched(today)
+                if body.get('all') is True:
+                    removed_list = []
+                    for e in items:
+                        rem = await _io(countdowns.remove, e['id'])
+                        if rem:
+                            removed_list.append({'id': rem['id'], 'title': rem['title']})
+                    if removed_list:
+                        _forget_state()
+                    return web.json_response({
+                        'ok': True,
+                        'deleted': removed_list,
+                        'count': len(removed_list),
+                        'text': f'已删除全部 {len(removed_list)} 条倒数日' if removed_list else '家里现在没有倒数日记录',
+                    })
                 if not items:
                     return web.json_response({'ok': False, 'text': '家里现在没有倒数日记录'})
                 cid = str(body.get('id') or '').strip()
                 kw = ' '.join(str(body.get('keyword') or body.get('title') or '').split())
-                if cid and re.fullmatch(r'[0-9a-f]{12}', cid):
-                    hits = [e for e in items if e['id'] == cid]
+                if cid:
+                    hits = [e for e in items if e['id'] == cid] if re.fullmatch(r'[0-9a-f]{12}', cid) else []
+                    if not hits:
+                        return web.json_response({
+                            'ok': False,
+                            'items': [_cd_brief(e) for e in items[:12]],
+                            'text': f'未找到 ID 为 {cid} 的倒数日',
+                        })
                 elif kw:
                     exact = [e for e in items if e['title'] == kw]
                     hits = exact if len(exact) == 1 else [e for e in items if kw in e['title']]
@@ -1483,27 +1659,46 @@ def register(app, hub_http=None):
                     hits = items if len(items) == 1 else []
                 if len(hits) != 1:
                     names = '、'.join(f'「{e["title"]}」' for e in items[:6])
-                    return web.json_response({'ok': False, 'text': f'要删除哪一条倒数日？目前有：{names}'})
+                    return web.json_response({
+                        'ok': False,
+                        'items': [_cd_brief(e) for e in items[:12]],
+                        'text': f'要删除哪一条倒数日？目前有：{names}',
+                    })
                 removed = await _io(countdowns.remove, hits[0]['id'])
                 _forget_state()
-                return web.json_response({'ok': True, 'text': f'已删除倒数日「{removed["title"]}」'})
+                return web.json_response({
+                    'ok': True,
+                    'removed': {'id': removed['id'], 'title': removed['title']},
+                    'text': f'已删除倒数日「{removed["title"]}」',
+                })
 
             if act in ('pin', 'unpin'):
                 items = countdowns.list_enriched(today)
                 if not items:
                     return web.json_response({'ok': False, 'text': '家里现在没有倒数日记录'})
+                cid = str(body.get('id') or '').strip()
                 kw = ' '.join(str(body.get('keyword') or body.get('title') or '').split())
-                exact = [e for e in items if kw and e['title'] == kw]
-                hits = exact if len(exact) == 1 else ([e for e in items if kw in e['title']] if kw else (items if len(items) == 1 else []))
+                if cid:
+                    hits = [e for e in items if e['id'] == cid] if re.fullmatch(r'[0-9a-f]{12}', cid) else []
+                    if not hits:
+                        return web.json_response({
+                            'ok': False,
+                            'items': [_cd_brief(e) for e in items[:12]],
+                            'text': f'未找到 ID 为 {cid} 的倒数日',
+                        })
+                else:
+                    exact = [e for e in items if kw and e['title'] == kw]
+                    hits = exact if len(exact) == 1 else ([e for e in items if kw in e['title']] if kw else (items if len(items) == 1 else []))
                 if len(hits) != 1:
                     names = '、'.join(f'「{e["title"]}」' for e in items[:6])
-                    return web.json_response({'ok': False, 'text': f'要把哪一条置顶到主页？目前有：{names}'})
+                    prompt = '要取消哪一条的主页置顶' if act == 'unpin' else '要把哪一条置顶到主页'
+                    return web.json_response({'ok': False, 'items': [_cd_brief(e) for e in items[:12]], 'text': f'{prompt}？目前有：{names}'})
                 want_pin = (act == 'pin') and (body.get('pinned') is not False)
                 updated = await _io(countdowns.set_pin, hits[0]['id'], want_pin)
                 if want_open:
                     countdowns.trigger_open_ui()
                 _forget_state()
-                return web.json_response({'ok': True, 'text': f'已将「{updated["title"]}」{"置顶到屏幕主页" if want_pin else "取消主页置顶"}'})
+                return web.json_response({'ok': True, 'item': updated, 'text': f'已将「{updated["title"]}」{"置顶到屏幕主页" if want_pin else "取消主页置顶"}'})
         except (ValueError, OverflowError, LookupError) as exc:
             return web.json_response({'ok': False, 'text': str(exc)})
         except OSError:
@@ -1517,6 +1712,7 @@ def register(app, hub_http=None):
     tts_memo = {}
     tts_memo_bytes = 0
     tts_inflight: dict[str, asyncio.Future] = {}
+    toolbox_inflight_dicts.extend((dict_inflight, tts_inflight))
     toolbox_last_mono = [time.monotonic()]
     toolbox_dirty = [False]
     tts_sem = asyncio.Semaphore(1)
@@ -1582,6 +1778,18 @@ def register(app, hub_http=None):
             if not fut_obj.cancelled():
                 fut_obj.exception()
 
+    def _launch_inflight(inflight_map: dict, key, coro):
+        task = asyncio.create_task(coro)
+        inflight_map[key] = task
+
+        def _cleanup(t, m=inflight_map, k=key):
+            _consume_fut_exc(t)
+            if m.get(k) is t:
+                m.pop(k, None)
+
+        task.add_done_callback(_cleanup)
+        return task
+
     async def get_dict_lookup(request):
         if not _plg_on('dict'):
             return _plg_off_resp('英语词典与生词本插件已关闭')
@@ -1609,7 +1817,7 @@ def register(app, hub_http=None):
             async with sess.get(
                 'https://dict.youdao.com/suggest',
                 params={'num': '10', 'ver': '3.0', 'doctype': 'json', 'cache': 'false', 'le': 'en', 'q': q},
-                headers=headers, timeout=to,
+                headers=headers, timeout=to, allow_redirects=False,
             ) as r_s:
                 if r_s.status != 200:
                     raise RuntimeError(f'suggest http {r_s.status}')
@@ -1627,7 +1835,7 @@ def register(app, hub_http=None):
             tps = []
             api_url = 'https://dict.youdao.com/jsonapi_s?doctype=json&jsonversion=4'
             form = {'q': q, 'le': 'en', 't': '1', 'client': 'web', 'keyfrom': 'webdict', 'dicts': YOUDAO_DICTS_FILTER}
-            async with sess.post(api_url, data=form, headers=headers, timeout=to) as r_d:
+            async with sess.post(api_url, data=form, headers=headers, timeout=to, allow_redirects=False) as r_d:
                 if r_d.status != 200:
                     raise RuntimeError(f'detail http {r_d.status}')
                 else:
@@ -1746,10 +1954,7 @@ def register(app, hub_http=None):
                         }
             return ent, tps
 
-        fut = asyncio.get_running_loop().create_future()
-        fut.add_done_callback(_consume_fut_exc)
-        dict_inflight[ck] = fut
-        try:
+        async def _run_lookup():
             sug_res, det_res = await asyncio.gather(_fetch_sug(), _fetch_detail(), return_exceptions=True)
             sug_err = isinstance(sug_res, Exception)
             det_err = isinstance(det_res, Exception)
@@ -1765,19 +1970,11 @@ def register(app, hub_http=None):
             elif len(dict_memo) >= 256:
                 dict_memo.pop(next(iter(dict_memo)))
             dict_memo[ck] = (time.monotonic(), ttl, body_b, etag)
-            if not fut.done():
-                fut.set_result((body_b, etag))
-            return _dict_http_resp(request, body_b, etag)
-        except asyncio.CancelledError:
-            if not fut.done():
-                fut.cancel()
-            raise
-        except BaseException as exc:
-            if not fut.done():
-                fut.set_exception(exc)
-            raise
-        finally:
-            dict_inflight.pop(ck, None)
+            return body_b, etag
+
+        task = _launch_inflight(dict_inflight, ck, _run_lookup())
+        body_b, etag = await asyncio.shield(task)
+        return _dict_http_resp(request, body_b, etag)
 
     def _is_valid_mp3(b: bytes) -> bool:
         return len(b) >= 256 and (b[:3] == b'ID3' or (b[0] == 0xFF and (b[1] & 0xE0) == 0xE0))
@@ -1876,14 +2073,11 @@ def register(app, hub_http=None):
                 raise web.HTTPBadGateway()
             return _audio_range_response(request, item[1], item[0], item[2])
 
-        loop = asyncio.get_running_loop()
-        fut = loop.create_future()
-        fut.add_done_callback(_consume_fut_exc)
-        tts_inflight[tk] = fut
-        item = None
-        cancelled = False
-        try:
-            sess = request.app[SESSION]
+        sess = request.app[SESSION]
+
+        async def _run_tts():
+            nonlocal tts_memo_bytes
+            item = None
             raw_mp3 = b''
             # 1) Youdao dictvoice (read full stream cleanly via iter_chunked)
             try:
@@ -1892,6 +2086,7 @@ def register(app, hub_http=None):
                     params=yd_params,
                     headers={'User-Agent': 'Mozilla/5.0'},
                     timeout=aiohttp.ClientTimeout(total=6.0, sock_connect=2.5),
+                    allow_redirects=False,
                 ) as resp:
                     if resp.status == 200:
                         cand = await _read_stream_bounded(resp, 524288)
@@ -1917,6 +2112,7 @@ def register(app, hub_http=None):
                         params={'lan': bd_lan, 'text': bd_text, 'spd': '3', 'source': 'web'},
                         headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://fanyi.baidu.com/'},
                         timeout=aiohttp.ClientTimeout(total=6.0, sock_connect=2.5),
+                        allow_redirects=False,
                     ) as resp:
                         if resp.status == 200:
                             cand = await _read_stream_bounded(resp, 524288)
@@ -1938,15 +2134,10 @@ def register(app, hub_http=None):
                 while len(tts_memo) > 32 or (tts_memo_bytes > 6 * 1024 * 1024 and len(tts_memo) > 1):
                     _, ev, _ = tts_memo.pop(next(iter(tts_memo)))
                     tts_memo_bytes -= len(ev)
-        except asyncio.CancelledError:
-            cancelled = True
-            if not fut.done():
-                fut.cancel()
-            raise
-        finally:
-            tts_inflight.pop(tk, None)
-            if not cancelled and not fut.done():
-                fut.set_result(item)
+            return item
+
+        task = _launch_inflight(tts_inflight, tk, _run_tts())
+        item = await asyncio.shield(task)
         if not item:
             raise web.HTTPBadGateway()
         return _audio_range_response(request, item[1], item[0], item[2])
@@ -2012,6 +2203,7 @@ def register(app, hub_http=None):
                 url,
                 headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.sina.com.cn'},
                 timeout=aiohttp.ClientTimeout(total=2.3, sock_connect=1.5),
+                allow_redirects=False,
             ) as resp:
                 if resp.status == 200:
                     raw_b = await _read_stream_bounded(resp, 131072)
@@ -2046,6 +2238,7 @@ def register(app, hub_http=None):
                     'https://open.er-api.com/v6/latest/CNY',
                     headers={'User-Agent': 'Mozilla/5.0'},
                     timeout=aiohttp.ClientTimeout(total=2.3, sock_connect=1.5),
+                    allow_redirects=False,
                 ) as resp:
                     if resp.status == 200:
                         jd = json.loads((await _read_stream_bounded(resp, 524288)).decode('utf-8', 'replace'))
@@ -2072,6 +2265,7 @@ def register(app, hub_http=None):
                     'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/cny.json',
                     headers={'User-Agent': 'Mozilla/5.0'},
                     timeout=aiohttp.ClientTimeout(total=2.3, sock_connect=1.5),
+                    allow_redirects=False,
                 ) as resp:
                     if resp.status == 200:
                         jd = json.loads((await _read_stream_bounded(resp, 524288)).decode('utf-8', 'replace'))
@@ -2208,6 +2402,7 @@ def register(app, hub_http=None):
     # ---------- 学习工具箱：48 国际音标本地真人录音（转 48kHz WAV 内存缓存，零联网零卡顿） ----------
     ipa_wav_memo: dict[int, tuple[str, bytes, str]] = {}
     ipa_inflight: dict[int, asyncio.Future] = {}
+    toolbox_inflight_dicts.append(ipa_inflight)
 
     async def get_dict_ipa(request):
         if not _plg_on('dict'):
@@ -2233,12 +2428,8 @@ def register(app, hub_http=None):
         if not mp3_file.is_file():
             raise web.HTTPNotFound()
         loop = asyncio.get_running_loop()
-        fut = loop.create_future()
-        fut.add_done_callback(_consume_fut_exc)
-        ipa_inflight[idx] = fut
-        item = None
-        cancelled = False
-        try:
+
+        async def _run_ipa():
             raw_mp3 = await loop.run_in_executor(_IO_POOL, lambda: _read_regular_bytes(mp3_file, 2097152, private=False))
             async with tts_sem:
                 wav = await _mp3_to_wav48(raw_mp3)
@@ -2251,15 +2442,10 @@ def register(app, hub_http=None):
             ipa_wav_memo[idx] = item
             while len(ipa_wav_memo) > 24:
                 ipa_wav_memo.pop(next(iter(ipa_wav_memo)))
-        except asyncio.CancelledError:
-            cancelled = True
-            if not fut.done():
-                fut.cancel()
-            raise
-        finally:
-            ipa_inflight.pop(idx, None)
-            if not cancelled and not fut.done():
-                fut.set_result(item)
+            return item
+
+        task = _launch_inflight(ipa_inflight, idx, _run_ipa())
+        item = await asyncio.shield(task)
         if not item:
             raise web.HTTPNotFound()
         return _audio_range_response(request, item[1], item[0], item[2])
@@ -2288,6 +2474,7 @@ def register(app, hub_http=None):
     sched_path = eff_state / 'kid_schedules.json'
     sched_lock = asyncio.Lock()
     sched_memo = {'data': None, 'etag': None, 'body': None}
+    sched_ver_box = {'ver': 1}
 
     def _default_schedules() -> dict:
         return {
@@ -2389,6 +2576,8 @@ def register(app, hub_http=None):
             sched_memo['data'] = data
             sched_memo['etag'] = None
             sched_memo['body'] = None
+            sched_ver_box['ver'] += 1
+        _forget_state()
 
     def _clone_schedules(src: dict) -> dict:
         return {
@@ -2560,15 +2749,17 @@ def register(app, hub_http=None):
             wc_memo['body'] = None
 
     async def worldclock_api(request):
+        cur_local_tz = _tz_key(_local_tz())
         if request.method == 'GET':
             fast = _wc_fast_cached()
             d = fast if fast is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_worldclock, False)
             with wc_memo_lock:
                 cur_d = wc_memo['data'] if wc_memo['data'] is not None else d
-                if wc_memo['body'] is None:
-                    raw_b = json.dumps({'ok': True, **cur_d}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                if wc_memo['body'] is None or wc_memo.get('local_tz') != cur_local_tz:
+                    raw_b = json.dumps({'ok': True, 'local_tz': cur_local_tz, **cur_d}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
                     wc_memo['body'] = raw_b
                     wc_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+                    wc_memo['local_tz'] = cur_local_tz
                 et = wc_memo['etag']
                 body_b = wc_memo['body']
             hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
@@ -2642,7 +2833,7 @@ def register(app, hub_http=None):
                 has_file = bool(wc_memo.get('sig') and wc_memo['sig'][1] not in (None, 'bad'))
             if data != cur or not has_file:
                 await _save_worldclock(data)
-            return web.json_response({'ok': True, **data})
+            return web.json_response({'ok': True, 'local_tz': cur_local_tz, **data})
 
     # ---------- 世界时钟各城市的天气（2026-12-10 Claude：用户要求卡片上的表盘换成天气，接现有的天气插件） ----------
     # 页面开着才会来要，只查「我的时钟」里的城市：实况 30 分钟查一次，逐小时和三天预报 3 小时查一次；
@@ -2765,13 +2956,19 @@ def register(app, hub_http=None):
         at = int(det.get('updated') or 0)
         h_at = int(det.get('hourly_at') or at)
         out = {'now': _wc_wx_now(det.get('now'), at)}
+        now_cut = time.time() - 3600
         rows = [h for h in det.get('hourly') or [] if isinstance(h, dict)]
-        for k in (0, 1, -1, 2):
-            t0 = (h_at // 3600 + k) * 3600
-            if rows and dt.datetime.fromtimestamp(t0, LOCAL_TZ).strftime('%H:%M') == rows[0].get('time'):
-                hours = [[t0 + i * 3600, _wc_num(h.get('temp')), str(h.get('icon') or ''), str(h.get('text') or '')] for i, h in enumerate(rows)]
-                out['hours'] = [h for h in hours if h[1] is not None and h[0] > time.time() - 3600]
-                break
+        if rows and all(isinstance(h.get('ts'), (int, float)) for h in rows):
+            hours = [[int(h['ts']), _wc_num(h.get('temp')), str(h.get('icon') or ''), str(h.get('text') or '')] for h in rows]
+            out['hours'] = [h for h in hours if h[1] is not None and h[0] > now_cut]
+        else:
+            tz_home = _local_tz()
+            for k in (0, 1, -1, 2):
+                t0 = (h_at // 3600 + k) * 3600
+                if rows and dt.datetime.fromtimestamp(t0, tz_home).strftime('%H:%M') == rows[0].get('time'):
+                    hours = [[t0 + i * 3600, _wc_num(h.get('temp')), str(h.get('icon') or ''), str(h.get('text') or '')] for i, h in enumerate(rows)]
+                    out['hours'] = [h for h in hours if h[1] is not None and h[0] > now_cut]
+                    break
         days = {str(d.get('date') or ''): [_wc_num(d.get('min')), _wc_num(d.get('max'))] for d in det.get('daily') or [] if isinstance(d, dict)}
         out['days'] = {k: v for k, v in days.items() if None not in v}
         out = {k: v for k, v in out.items() if v}
@@ -2780,7 +2977,7 @@ def register(app, hub_http=None):
     async def worldclock_weather_api(request):
         items, on = {}, _plg_on('worldclock') and _plg_on('weather')
         if on:
-            sess, home_tz = request.app[SESSION], LOCAL_TZ.key
+            sess, home_tz = request.app[SESSION], _tz_key(_local_tz())
             data = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_worldclock, False)
             cities, now_m, jobs, home_job = data['cities'], time.monotonic(), [], None
             for tz in cities:
@@ -2828,7 +3025,7 @@ def register(app, hub_http=None):
 
     def _checkin_day_str(now_dt: dt.datetime | None = None) -> str:
         # 凌晨 04:00 作为跨日分界，确保半夜睡前用药仍归入当天不串日
-        cur = now_dt or dt.datetime.now(LOCAL_TZ)
+        cur = now_dt or dt.datetime.now(_local_tz())
         return (cur - dt.timedelta(hours=4)).date().isoformat()
 
     def _hm_eff_min(hm: str) -> int:
@@ -2917,10 +3114,11 @@ def register(app, hub_http=None):
         rem = (cand_day - anchor).days % step
         if rem != 0:
             cand_day += dt.timedelta(days=(step - rem))
-        fire_dt = dt.datetime.combine(cand_day + day_off, dt.time(h, mi), tzinfo=LOCAL_TZ)
+        tz = _local_tz()
+        fire_dt = _make_local_dt(cand_day + day_off, h, mi, tz)
         if fire_dt <= now_dt:
             cand_day += dt.timedelta(days=step)
-            fire_dt = dt.datetime.combine(cand_day + day_off, dt.time(h, mi), tzinfo=LOCAL_TZ)
+            fire_dt = _make_local_dt(cand_day + day_off, h, mi, tz)
         return fire_dt.date()
 
     def _item_schedule_state(it: dict, today_s: str, now_dt: dt.datetime) -> tuple[bool, bool, str, str]:
@@ -3105,7 +3303,7 @@ def register(app, hub_http=None):
         keep_ids = set()
         changed = False
         incomplete = False
-        now_dt = dt.datetime.now(LOCAL_TZ)
+        now_dt = dt.datetime.now(_local_tz())
         today_s = _checkin_day_str(now_dt)
         if _expire_courses_in_data(data, today_s, now_dt):
             changed = True
@@ -3198,7 +3396,7 @@ def register(app, hub_http=None):
     def _checkins_public(include_recent7: bool = True, now_dt=None) -> dict:
         data = _load_checkins()
         if now_dt is None:
-            now_dt = dt.datetime.now(LOCAL_TZ)
+            now_dt = dt.datetime.now(_local_tz())
         today_s = _checkin_day_str(now_dt)
         now_min = _now_eff_min(now_dt)
         today_log = data['logs'].get(today_s) or {}
@@ -3316,8 +3514,9 @@ def register(app, hub_http=None):
     def _checkins_summary(now_dt=None) -> dict:
         data = _load_checkins()
         if now_dt is None:
-            now_dt = dt.datetime.now(LOCAL_TZ)
+            now_dt = dt.datetime.now(_local_tz())
         today_s = _checkin_day_str(now_dt)
+        tz_k = _tz_key(now_dt.tzinfo or _local_tz())
         if not _plg_on('checkins'):
             return {'day': today_s, 'total': 0, 'done': 0, 'pending': 0, 'due_now': 0, 'due_label': '', 'next_label': '', 'item_count': 0}
         now_min = _now_eff_min(now_dt)
@@ -3328,15 +3527,17 @@ def register(app, hub_http=None):
             and prev_k[0] == checkin_ver_box['ver']
             and prev_k[1] == today_s
             and prev_k[2] <= now_min < prev_k[3]
+            and (len(prev_k) <= 4 or prev_k[4] == tz_k)
         ):
             return checkin_sum_memo['val']
         if not data['items']:
-            res = {'day': today_s, 'total': 0, 'done': 0, 'pending': 0, 'due_now': 0, 'due_label': '', 'next_label': '', 'item_count': 0}
-            checkin_sum_memo['key'] = (checkin_ver_box['ver'], today_s, now_min, 9999)
+            res = {'ver': checkin_ver_box['ver'], 'day': today_s, 'total': 0, 'done': 0, 'pending': 0, 'due_now': 0, 'due_label': '', 'next_label': '', 'item_count': 0}
+            checkin_sum_memo['key'] = (checkin_ver_box['ver'], today_s, now_min, 9999, tz_k)
             checkin_sum_memo['val'] = res
             return res
         pub = _checkins_public(include_recent7=False, now_dt=now_dt)
         res = {
+            'ver': checkin_ver_box['ver'],
             'day': pub['today'],
             'total': pub['total'],
             'done': pub['done'],
@@ -3346,7 +3547,7 @@ def register(app, hub_http=None):
             'next_label': pub['next_label'],
             'item_count': len(pub['items']),
         }
-        checkin_sum_memo['key'] = (checkin_ver_box['ver'], today_s, now_min, pub['_next_slot_min'])
+        checkin_sum_memo['key'] = (checkin_ver_box['ver'], today_s, now_min, pub['_next_slot_min'], tz_k)
         checkin_sum_memo['val'] = res
         return res
 
@@ -3354,8 +3555,9 @@ def register(app, hub_http=None):
         if request.method == 'GET':
             if checkin_memo['data'] is None:
                 await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_checkins)
-            now_dt = dt.datetime.now(LOCAL_TZ)
+            now_dt = dt.datetime.now(_local_tz())
             today_s = _checkin_day_str(now_dt)
+            tz_k = _tz_key(now_dt.tzinfo or _local_tz())
             now_min = _now_eff_min(now_dt)
             prev_pk = checkin_pub_memo['key']
             if not (
@@ -3364,11 +3566,12 @@ def register(app, hub_http=None):
                 and prev_pk[0] == checkin_ver_box['ver']
                 and prev_pk[1] == today_s
                 and prev_pk[2] <= now_min < prev_pk[3]
+                and (len(prev_pk) <= 4 or prev_pk[4] == tz_k)
             ):
                 pub = dict(_checkins_public(include_recent7=True, now_dt=now_dt))
                 nxt_min = pub.pop('_next_slot_min', 9999)
                 raw_b = json.dumps(pub, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-                checkin_pub_memo['key'] = (checkin_ver_box['ver'], today_s, now_min, nxt_min)
+                checkin_pub_memo['key'] = (checkin_ver_box['ver'], today_s, now_min, nxt_min, tz_k)
                 checkin_pub_memo['body'] = raw_b
                 checkin_pub_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
             et = checkin_pub_memo['etag']
@@ -3384,7 +3587,7 @@ def register(app, hub_http=None):
         async with checkin_lock:
             cur = _load_checkins() if checkin_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_checkins)
             data = _clone_checkins(cur)
-            now_dt = dt.datetime.now(LOCAL_TZ)
+            now_dt = dt.datetime.now(_local_tz())
             today_s = _checkin_day_str(now_dt)
             tlog = data['logs'].setdefault(today_s, {})
             if _expire_courses_in_data(data, today_s, now_dt):
@@ -3438,10 +3641,14 @@ def register(app, hub_http=None):
                 title = str(body.get('title') or it['title']).strip()[:20]
                 if not title:
                     return web.json_response({'ok': False, 'error': '请填写药品名称'}, status=400)
+                renamed = title != it['title']
                 it['title'] = title
                 if 'who' in body:
                     it['who'] = str(body.get('who') or '大宝').strip()[:8] or '大宝'
-                it['cat'] = _infer_med_cat(title, str(body.get('cat') or ''))
+                # Renames without a category infer it from the new title. A time-only
+                # edit must preserve the previously chosen category.
+                cat_in = body.get('cat') or ('' if renamed else it.get('cat', ''))
+                it['cat'] = _infer_med_cat(title, str(cat_in or ''))
                 if 'times' in body or 'slots' in body:
                     new_times = _norm_med_times(body.get('times'), body.get('slots'))
                     it['times'] = new_times
@@ -3504,8 +3711,13 @@ def register(app, hub_http=None):
                 if first:
                     await asyncio.sleep(2.5)
                 else:
+                    now_local = dt.datetime.now(_local_tz())
+                    next_0400 = now_local.replace(hour=4, minute=0, second=0, microsecond=0)
+                    if next_0400 <= now_local:
+                        next_0400 += dt.timedelta(days=1)
+                    wait_s = min(180.0, max(0.5, (next_0400 - now_local).total_seconds()))
                     with contextlib.suppress(asyncio.TimeoutError):
-                        await asyncio.wait_for(med_alarm_retry.wait(), timeout=180.0)
+                        await asyncio.wait_for(med_alarm_retry.wait(), timeout=wait_s)
                     if med_alarm_retry.is_set():
                         await asyncio.sleep(15.0)
                 if first:
@@ -3516,7 +3728,7 @@ def register(app, hub_http=None):
                     first = False
                     continue
                 with contextlib.suppress(Exception):
-                    now_dt = dt.datetime.now(LOCAL_TZ)
+                    now_dt = dt.datetime.now(_local_tz())
                     today_s = _checkin_day_str(now_dt)
                     cur_mem = _load_checkins() if checkin_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_checkins)
                     has_enabled = any(x.get('enabled', True) for x in cur_mem.get('items', []))
@@ -3580,6 +3792,625 @@ def register(app, hub_http=None):
     app.router.add_get('/api/home/worldclock', worldclock_api)
     app.router.add_post('/api/home/worldclock', worldclock_api)
     app.router.add_get('/api/home/worldclock/weather', worldclock_weather_api)
+
+    # ---------- 学习工具箱：潮汐预报（和风海洋潮汐 + 日月天象 + 实时气象 + 离线天文兜底） ----------
+    tide_path = eff_state / 'tide.json'
+    tide_lock = asyncio.Lock()
+    tide_memo = {'data': None, 'etag': None, 'body': None}
+    tide_memo_lock = threading.Lock()
+    # (sid, date_iso, has_qw) -> (cached_mono, ttl_sec, payload_dict)
+    tide_data_cache: dict[tuple[str, str, bool], tuple[float, float, dict]] = {}
+    tide_wx_cache: dict[str, tuple[float, dict]] = {}
+    tide_wx_fail: dict[str, float] = {}
+    tide_station_cache: dict[tuple[str, bool], tuple[float, list[dict]]] = {}
+    tide_inflight: dict[tuple[str, str, bool], asyncio.Task] = {}
+    _RE_TIDE_SID = re.compile(r'^[A-Za-z0-9_-]{2,32}$')
+    _RE_TIDE_DATE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+    _TIDE_LIVE_TTL = 21600.0        # 6 hours: daily tide tables rarely change, saves QWeather quota
+    _TIDE_OFFLINE_ERR_TTL = 60.0    # 60s when QWeather is configured but transiently failed
+    _TIDE_OFFLINE_NOCRED_TTL = 600.0
+    _TIDE_WX_TTL = 900.0            # 15 min coastal weather cache
+    _TIDE_STATION_TTL = 600.0       # 10 min station search cache
+    # 18 live-verified official QWeather TSTA station IDs (verified against /geo/v2/poi/lookup & /v7/ocean/tide)
+    _BUILTIN_TIDE_STATIONS = [
+        {'id': 'P2951', 'name': '大连', 'adm': '辽宁 · 大连', 'lat': '38.87167', 'lon': '121.67833'},
+        {'id': 'P2717', 'name': '青岛', 'adm': '山东 · 青岛', 'lat': '36.08333', 'lon': '120.3'},
+        {'id': 'P2929', 'name': '厦门', 'adm': '福建 · 厦门', 'lat': '24.44833', 'lon': '118.07'},
+        {'id': 'P2429', 'name': '三亚', 'adm': '海南 · 三亚', 'lat': '18.24517', 'lon': '109.4975'},
+        {'id': 'P2236', 'name': '深圳蛇口', 'adm': '广东 · 深圳', 'lat': '22.45', 'lon': '113.88333'},
+        {'id': 'P2411', 'name': '舟山定海', 'adm': '浙江 · 舟山', 'lat': '29.99333', 'lon': '122.03333'},
+        {'id': 'P2743', 'name': '烟台', 'adm': '山东 · 烟台', 'lat': '37.555', 'lon': '121.39167'},
+        {'id': 'P2205', 'name': '威海', 'adm': '山东 · 威海', 'lat': '37.51333', 'lon': '122.13333'},
+        {'id': 'P2454', 'name': '秦皇岛', 'adm': '河北 · 秦皇岛', 'lat': '39.90667', 'lon': '119.60333'},
+        {'id': 'P2862', 'name': '连云港', 'adm': '江苏 · 连云港', 'lat': '34.78333', 'lon': '119.43333'},
+        {'id': 'P2462', 'name': '北海', 'adm': '广西 · 北海', 'lat': '21.46667', 'lon': '109.05'},
+        {'id': 'P2944', 'name': '海口', 'adm': '海南 · 海口', 'lat': '20.025', 'lon': '110.27667'},
+        {'id': 'P2244', 'name': '宁波北仑', 'adm': '浙江 · 宁波', 'lat': '29.93442', 'lon': '121.84833'},
+        {'id': 'P2288', 'name': '日照港', 'adm': '山东 · 日照', 'lat': '35.36667', 'lon': '119.56667'},
+        {'id': 'P2304', 'name': '珠海香洲', 'adm': '广东 · 珠海', 'lat': '22.28333', 'lon': '113.58333'},
+        {'id': 'P2289', 'name': '福州马尾', 'adm': '福建 · 福州', 'lat': '25.96283', 'lon': '119.46638'},
+        {'id': 'P2761', 'name': '上海吴淞', 'adm': '上海 · 上海', 'lat': '31.38333', 'lon': '121.5'},
+        {'id': 'P2643', 'name': '天津塘沽', 'adm': '天津 · 天津', 'lat': '38.98333', 'lon': '117.78333'},
+    ]
+    _BUILTIN_TIDE_BY_ID = {s['id']: s for s in _BUILTIN_TIDE_STATIONS}
+    # Auto-migrate broken/mismatched builtin station IDs from earlier tide.json files
+    _LEGACY_TIDE_ID_MAP = {
+        ('P2525', '青岛'): 'P2717',
+        ('P2313', '厦门'): 'P2929',
+        ('P2356', '三亚'): 'P2429',
+        ('P2381', '深圳赤湾'): 'P2236',
+        ('P2451', '舟山定海'): 'P2411',
+        ('P2532', '烟台'): 'P2743',
+        ('P2530', '威海'): 'P2205',
+        ('P2558', '秦皇岛'): 'P2454',
+        ('P2514', '连云港'): 'P2862',
+        ('P2347', '北海'): 'P2462',
+        ('P2351', '海口'): 'P2944',
+        ('P2450', '宁波北仑'): 'P2244',
+        ('P2517', '日照'): 'P2288',
+        ('P2374', '珠海'): 'P2304',
+        ('P2322', '福州'): 'P2289',
+    }
+    _DEFAULT_TIDE_CFG = {
+        'version': 1,
+        'active': 'P2951',
+        'stations': [dict(_BUILTIN_TIDE_STATIONS[0]), dict(_BUILTIN_TIDE_STATIONS[1]), dict(_BUILTIN_TIDE_STATIONS[2])],
+    }
+
+    def _norm_tide_coord(raw, lo: float, hi: float) -> str:
+        s = str(raw or '').strip()[:16]
+        if not s:
+            return ''
+        try:
+            v = float(s)
+        except (TypeError, ValueError):
+            return ''
+        if not math.isfinite(v) or v < lo or v > hi:
+            return ''
+        return f'{v:.5f}'.rstrip('0').rstrip('.') if '.' in f'{v:.5f}' else f'{v:.5f}'
+
+    def _norm_tide_station(raw) -> dict | None:
+        if not isinstance(raw, dict):
+            return None
+        sid = str(raw.get('id') or '').strip()
+        if not sid or not _RE_TIDE_SID.match(sid):
+            return None
+        raw_name = str(raw.get('name') or '').strip()[:24]
+        migrated_id = _LEGACY_TIDE_ID_MAP.get((sid, raw_name))
+        if migrated_id and migrated_id in _BUILTIN_TIDE_BY_ID:
+            return dict(_BUILTIN_TIDE_BY_ID[migrated_id])
+        fb = _BUILTIN_TIDE_BY_ID.get(sid) or {}
+        name = raw_name or str(fb.get('name') or sid).strip()[:24]
+        adm = str(raw.get('adm') or fb.get('adm') or '').strip()[:36]
+        lat = _norm_tide_coord(raw.get('lat'), -90.0, 90.0) or _norm_tide_coord(fb.get('lat'), -90.0, 90.0)
+        lon = _norm_tide_coord(raw.get('lon'), -180.0, 180.0) or _norm_tide_coord(fb.get('lon'), -180.0, 180.0)
+        return {'id': sid, 'name': name, 'adm': adm, 'lat': lat, 'lon': lon}
+
+    def _norm_tide_cfg(raw) -> dict:
+        if not isinstance(raw, dict):
+            return {'version': 1, 'active': _DEFAULT_TIDE_CFG['active'], 'stations': [dict(s) for s in _DEFAULT_TIDE_CFG['stations']]}
+        stations = []
+        seen = set()
+        remapped_active: dict[str, str] = {}
+        for item in (raw.get('stations') if isinstance(raw.get('stations'), list) else []):
+            old_sid = str(item.get('id') or '').strip() if isinstance(item, dict) else ''
+            st = _norm_tide_station(item)
+            if st:
+                if old_sid and old_sid != st['id']:
+                    remapped_active[old_sid] = st['id']
+                if st['id'] not in seen:
+                    seen.add(st['id'])
+                    stations.append(st)
+                    if len(stations) >= 12:
+                        break
+        if not stations:
+            stations = [dict(s) for s in _DEFAULT_TIDE_CFG['stations']]
+        act = str(raw.get('active') or '').strip()
+        act = remapped_active.get(act, act)
+        if act not in {s['id'] for s in stations}:
+            act = stations[0]['id']
+        return {'version': 1, 'active': act, 'stations': stations}
+
+    def _load_tide_cfg() -> dict:
+        with tide_memo_lock:
+            if tide_memo['data'] is not None:
+                return tide_memo['data']
+            try:
+                raw = json.loads(_read_regular_bytes(tide_path, 32768, private=True).decode('utf-8'))
+                data = _norm_tide_cfg(raw)
+            except Exception:
+                data = _norm_tide_cfg(None)
+            tide_memo['data'] = data
+            tide_memo['etag'] = None
+            tide_memo['body'] = None
+            return data
+
+    async def _save_tide_cfg(data: dict):
+        norm = _norm_tide_cfg(data)
+        await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_private_json, tide_path, norm)
+        with tide_memo_lock:
+            tide_memo['data'] = norm
+            tide_memo['etag'] = None
+            tide_memo['body'] = None
+
+    async def _tide_qw_creds() -> tuple[str | None, str | None]:
+        """Return (host, key) when QWeather is usable via EITHER Ed25519 JWT or API Key."""
+        host, key = weather_credentials()
+        if not host:
+            return None, None
+        await qweather_jwt_fast()
+        hdrs, _ = qweather_headers(key)
+        if not hdrs:
+            return None, None
+        return host, key
+
+    def _tide_lunar_info(day_obj: dt.date) -> dict:
+        lunar_day = 1
+        lunar_str = ''
+        if Solar is not None and hasattr(Solar, 'fromYmd'):
+            with contextlib.suppress(Exception):
+                lu = Solar.fromYmd(day_obj.year, day_obj.month, day_obj.day).getLunar()
+                lunar_day = int(lu.getDay() or 1)
+                lunar_str = f'{lu.getMonthInChinese()}月{lu.getDayInChinese()}'
+        if lunar_day in (1, 2, 3, 4, 15, 16, 17, 18):
+            tide_kind = '大潮 (活汛)'
+        elif lunar_day in (7, 8, 9, 10, 11, 22, 23, 24, 25, 26):
+            tide_kind = '小潮 (死汛)'
+        else:
+            tide_kind = '中潮'
+        return {'lunar_day': lunar_day, 'lunar_str': lunar_str, 'tide_kind': tide_kind}
+
+    def _tide_astro_moon_fallback(ld: int) -> tuple[str, int, float]:
+        phase_val = round(((ld - 1) % 29.53) / 29.53, 2)
+        illum = int(round((1.0 - math.cos(2.0 * math.pi * phase_val)) * 50.0))
+        phase_names = [(0.03, '新月'), (0.22, '蛾眉月'), (0.28, '上弦月'), (0.47, '盈凸月'), (0.53, '满月'), (0.72, '亏凸月'), (0.78, '下弦月'), (0.97, '残月'), (1.01, '新月')]
+        pname = next((n for thr, n in phase_names if phase_val <= thr), '蛾眉月')
+        return pname, illum, phase_val
+
+    def _offline_tide_payload(st: dict, day_obj: dt.date, lu_info: dict) -> dict:
+        ld = lu_info['lunar_day']
+        phase_shift = ((ld - 1) * 0.805) % 12.42
+        spring_factor = 0.72 + 0.28 * math.cos(2.0 * math.pi * (ld - 2) / 14.765)
+        amp = round(1.35 * spring_factor, 2)
+        base = 1.95
+        hourly = []
+        for hr in range(24):
+            val = base + amp * math.cos(2.0 * math.pi * (hr - phase_shift) / 12.42)
+            hourly.append({'time': f'{hr:02d}:00', 'hour': hr, 'height': round(max(0.1, val), 2)})
+        table = []
+        for k in range(-1, 4):
+            h_hi = phase_shift + k * 12.42
+            if 0.0 <= h_hi < 24.0:
+                hh = int(h_hi)
+                mm = int(round((h_hi - hh) * 60))
+                if mm == 60:
+                    hh, mm = min(23, hh + 1), 0
+                table.append({'time': f'{hh:02d}:{mm:02d}', 'height': round(base + amp, 2), 'type': 'H'})
+            h_lo = phase_shift + (k + 0.5) * 12.42
+            if 0.0 <= h_lo < 24.0:
+                hh = int(h_lo)
+                mm = int(round((h_lo - hh) * 60))
+                if mm == 60:
+                    hh, mm = min(23, hh + 1), 0
+                table.append({'time': f'{hh:02d}:{mm:02d}', 'height': round(max(0.1, base - amp), 2), 'type': 'L'})
+        table.sort(key=lambda x: x['time'])
+        pname, illum, phase_val = _tide_astro_moon_fallback(ld)
+        return {
+            'hourly': hourly,
+            'table': table,
+            'sunrise': '06:30',
+            'sunset': '17:30',
+            'moonrise': '',
+            'moonset': '',
+            'moon_phase': pname,
+            'moon_illum': illum,
+            'moon_value': phase_val,
+            'weather': None,
+            'offline': True,
+            'source': '离线天文估算',
+        }
+
+    def _synth_hourly_from_table(table: list[dict]) -> list[dict]:
+        """Fallback cosine interpolation when QWeather returns tideTable without tideHourly."""
+        pts = []
+        for x in table:
+            t_s = str(x.get('time') or '')
+            if ':' not in t_s:
+                continue
+            with contextlib.suppress(Exception):
+                hh, mm = map(int, t_s.split(':')[:2])
+                pts.append((hh * 60 + mm, float(x['height'])))
+        if len(pts) < 2:
+            return []
+        pts.sort(key=lambda p: p[0])
+        out = []
+        for hr in range(24):
+            m = hr * 60
+            if m <= pts[0][0]:
+                h = pts[0][1]
+            elif m >= pts[-1][0]:
+                h = pts[-1][1]
+            else:
+                h = pts[0][1]
+                for idx in range(len(pts) - 1):
+                    m1, h1 = pts[idx]
+                    m2, h2 = pts[idx + 1]
+                    if m1 <= m <= m2:
+                        u = (m - m1) / max(1, m2 - m1)
+                        h = h1 + (h2 - h1) * 0.5 * (1.0 - math.cos(math.pi * u))
+                        break
+            out.append({'time': f'{hr:02d}:00', 'hour': hr, 'height': round(h, 2)})
+        return out
+
+    def _hhmm_from_iso(s) -> str:
+        raw = str(s or '').strip()
+        m = re.search(r'T(\d{2}:\d{2})', raw)
+        return m.group(1) if m else (raw[:5] if re.match(r'^\d{2}:\d{2}', raw) else '')
+
+    def _enrich_tide_metrics(payload: dict, lunar_day: int = 1) -> dict:
+        hourly = payload.get('hourly') or []
+        table = payload.get('table') or []
+        heights = [float(x['height']) for x in hourly] + [float(x['height']) for x in table]
+        h_max = max(heights) if heights else 3.0
+        h_min = min(heights) if heights else 0.0
+        rng = max(0.0, h_max - h_min)
+        # Blend lunar spring/neap cycle (lag ~2.5d after syzygy) with actual range so score matches 大潮/中潮/小潮 across all China seas
+        spring_phase = 0.5 * (1.0 + math.cos(2.0 * math.pi * (lunar_day - 2.5) / 14.765))
+        base_score = 2.0 + 7.5 * spring_phase
+        rng_adj = -1.0 if rng < 0.6 else (0.5 if rng >= 2.5 else 0.0)
+        score = max(1, min(10, int(round(base_score + rng_adj))))
+        fish_stars = 3 if score >= 7 else (2 if score >= 4 else 1)
+        hi_mins, lo_mins = [], []
+        for x in table:
+            if ':' in str(x.get('time')):
+                with contextlib.suppress(Exception):
+                    p = str(x['time']).split(':')
+                    mins = int(p[0]) * 60 + int(p[1])
+                    if x.get('type') == 'H':
+                        hi_mins.append(mins)
+                    else:
+                        lo_mins.append(mins)
+        hi_mins.sort()
+        lo_mins.sort()
+        interval = ''
+        if len(hi_mins) >= 2 and hi_mins[1] > hi_mins[0]:
+            diff = hi_mins[1] - hi_mins[0]
+            interval = f'{diff // 60:02d}:{diff % 60:02d}'
+        elif len(lo_mins) >= 2 and lo_mins[1] > lo_mins[0]:
+            diff = lo_mins[1] - lo_mins[0]
+            interval = f'{diff // 60:02d}:{diff % 60:02d}'
+        elif table and len(table) <= 2:
+            interval = '24:50'  # Diurnal tide port (e.g. 北海/海口/三亚/秦皇岛)
+        payload['range_m'] = round(rng, 2)
+        payload['tide_score'] = score
+        payload['fish_stars'] = fish_stars
+        payload['interval'] = interval or '12:25'
+        return payload
+
+    async def tide_config_api(request):
+        if request.method == 'GET':
+            d = _load_tide_cfg() if tide_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_tide_cfg)
+            with tide_memo_lock:
+                if tide_memo['body'] is None:
+                    raw_b = json.dumps({'ok': True, **d}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                    tide_memo['body'] = raw_b
+                    tide_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+                et, body_b = tide_memo['etag'], tide_memo['body']
+            hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
+            if etag_matches(request.headers.get('If-None-Match'), et):
+                return web.Response(status=304, headers=hdrs)
+            return web.Response(body=body_b, content_type='application/json', charset='utf-8', headers=hdrs)
+        if not _plg_on('tide'):
+            return _plg_off_resp('潮汐预报插件已关闭')
+        body = await body_of(request)
+        act = str(body.get('action') or '').strip()
+        async with tide_lock:
+            cur = _load_tide_cfg() if tide_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_tide_cfg)
+            data = {'version': 1, 'active': cur['active'], 'stations': [dict(s) for s in cur['stations']]}
+            if act == 'select':
+                sid = str(body.get('id') or '').strip()
+                if sid not in {s['id'] for s in data['stations']}:
+                    raise web.HTTPBadRequest()
+                data['active'] = sid
+            elif act == 'add':
+                st = _norm_tide_station(body.get('station') or body)
+                if not st:
+                    raise web.HTTPBadRequest()
+                if st['id'] not in {s['id'] for s in data['stations']}:
+                    if len(data['stations']) >= 12:
+                        return web.json_response({'ok': False, 'error': '最多收藏 12 个潮汐站点'}, status=400)
+                    data['stations'].append(st)
+                data['active'] = st['id']
+            elif act == 'remove':
+                sid = str(body.get('id') or '').strip()
+                if not sid:
+                    raise web.HTTPBadRequest()
+                data['stations'] = [s for s in data['stations'] if s['id'] != sid]
+                if not data['stations']:
+                    data['stations'] = [dict(_DEFAULT_TIDE_CFG['stations'][0])]
+                if data['active'] == sid:
+                    data['active'] = data['stations'][0]['id']
+            elif act == 'reset':
+                data = _norm_tide_cfg(None)
+            else:
+                raise web.HTTPBadRequest()
+            await _save_tide_cfg(data)
+            return web.json_response({'ok': True, **data})
+
+    async def tide_stations_api(request):
+        if not _plg_on('tide'):
+            return _plg_off_resp('潮汐预报插件已关闭')
+        q = str(request.query.get('q') or '').strip()[:32]
+        ql = q.lower()
+        host, key = await _tide_qw_creds()
+        now_m = time.monotonic()
+        sc_key = (ql, bool(host))
+        sc_hit = tide_station_cache.get(sc_key)
+        if sc_hit and (now_m - sc_hit[0]) < _TIDE_STATION_TTL:
+            return web.json_response({'ok': True, 'stations': sc_hit[1]}, headers={'Cache-Control': 'no-store'})
+        out: list[dict] = []
+        seen: set[str] = set()
+        qw_ok = not (q and host)
+        if q and host:
+            try:
+                sess = request.app.get(SESSION)
+                if sess is not None:
+                    j = await weather._get(sess, host, key, '/geo/v2/poi/lookup', {'location': q, 'type': 'TSTA', 'lang': 'zh'})
+                else:
+                    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx())) as tmp_sess:
+                        j = await weather._get(tmp_sess, host, key, '/geo/v2/poi/lookup', {'location': q, 'type': 'TSTA', 'lang': 'zh'})
+                qw_ok = True
+                for p in (j.get('poi') if isinstance(j, dict) else []) or []:
+                    if not isinstance(p, dict):
+                        continue
+                    sid = str(p.get('id') or '').strip()
+                    if not sid or sid in seen or not _RE_TIDE_SID.match(sid):
+                        continue
+                    seen.add(sid)
+                    adm = ' · '.join(x for x in (str(p.get('adm1') or '').strip(), str(p.get('adm2') or '').strip()) if x)
+                    out.append({
+                        'id': sid,
+                        'name': str(p.get('name') or sid).strip()[:24],
+                        'adm': adm[:36],
+                        'lat': _norm_tide_coord(p.get('lat'), -90.0, 90.0),
+                        'lon': _norm_tide_coord(p.get('lon'), -180.0, 180.0),
+                    })
+            except Exception:
+                qw_ok = False
+        for s in _BUILTIN_TIDE_STATIONS:
+            if s['id'] in seen:
+                continue
+            if not ql or ql in s['name'].lower() or ql in s['adm'].lower() or ql in s['id'].lower():
+                seen.add(s['id'])
+                out.append(dict(s))
+        res_list = out[:24]
+        if qw_ok:
+            if len(tide_station_cache) >= 48:
+                tide_station_cache.clear()
+            tide_station_cache[sc_key] = (now_m, res_list)
+        return web.json_response({'ok': True, 'stations': res_list}, headers={'Cache-Control': 'no-store'})
+
+    async def _tide_fetch_wx_now(app_sess, host: str, key: str | None, sid: str, loc_ll: str, now_m: float, force: bool = False) -> dict | None:
+        wx_hit = None if force else tide_wx_cache.get(sid)
+        if wx_hit and (now_m - wx_hit[0]) < _TIDE_WX_TTL:
+            return wx_hit[1]
+        if not force and (now_m - tide_wx_fail.get(sid, -1e9)) < 60.0:
+            return tide_wx_cache[sid][1] if sid in tide_wx_cache else None
+        wx_now = None
+        if host:
+            with contextlib.suppress(Exception):
+                if app_sess is not None:
+                    res = await weather._get(app_sess, host, key, '/v7/weather/now', {'location': loc_ll, 'lang': 'zh'})
+                else:
+                    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx())) as tmp_sess:
+                        res = await weather._get(tmp_sess, host, key, '/v7/weather/now', {'location': loc_ll, 'lang': 'zh'})
+                if isinstance(res, dict) and isinstance(res.get('now'), dict):
+                    n = res['now']
+                    wx_now = {
+                        'temp': str(n.get('temp') or ''),
+                        'text': str(n.get('text') or ''),
+                        'wind_dir': str(n.get('windDir') or ''),
+                        'wind_scale': str(n.get('windScale') or ''),
+                        'wind_speed': str(n.get('windSpeed') or ''),
+                        'pressure': str(n.get('pressure') or ''),
+                        'humidity': str(n.get('humidity') or ''),
+                    }
+        if wx_now is None and app_sess is not None and ',' in loc_ll:
+            with contextlib.suppress(Exception):
+                lon_s, lat_s = loc_ll.split(',', 1)
+                lat_f, lon_f = _finite_float(lat_s), _finite_float(lon_s)
+                if lat_f is not None and lon_f is not None:
+                    om_r = await weather._om_get_json(app_sess, OM_FORECAST_URL, {
+                        'latitude': f'{lat_f:.4f}', 'longitude': f'{lon_f:.4f}', 'timezone': 'auto',
+                        'current': 'temperature_2m,relative_humidity_2m,is_day,weather_code,surface_pressure,wind_speed_10m,wind_direction_10m',
+                    }, timeout_s=6)
+                    oc = om_r.get('current') or {}
+                    if isinstance(oc, dict) and _finite_float(oc.get('temperature_2m')) is not None:
+                        is_d = True if oc.get('is_day') is None else bool(oc.get('is_day'))
+                        otxt, _oic = _om_wmo_info(oc.get('weather_code'), is_day=is_d)
+                        owd, ows = _om_wind_pair(oc.get('wind_direction_10m'), oc.get('wind_speed_10m'))
+                        wx_now = {
+                            'temp': _om_num_str(oc.get('temperature_2m'), 0, 5),
+                            'text': otxt,
+                            'wind_dir': owd,
+                            'wind_scale': ows,
+                            'wind_speed': _om_num_str(oc.get('wind_speed_10m'), 0, 6),
+                            'pressure': _om_num_str(oc.get('surface_pressure'), 0, 6),
+                            'humidity': _om_num_str(oc.get('relative_humidity_2m'), 0, 4),
+                        }
+        if wx_now is not None:
+            if len(tide_wx_cache) >= 32:
+                tide_wx_cache.pop(next(iter(tide_wx_cache)), None)
+            tide_wx_cache[sid] = (now_m, wx_now)
+            tide_wx_fail.pop(sid, None)
+            return wx_now
+        if len(tide_wx_fail) >= 32:
+            tide_wx_fail.pop(next(iter(tide_wx_fail)), None)
+        tide_wx_fail[sid] = now_m
+        return tide_wx_cache[sid][1] if sid in tide_wx_cache else None
+
+    async def tide_data_api(request):
+        if not _plg_on('tide'):
+            return _plg_off_resp('潮汐预报插件已关闭')
+        cfg = _load_tide_cfg() if tide_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_tide_cfg)
+        sid = str(request.query.get('station') or cfg['active']).strip()
+        if not _RE_TIDE_SID.match(sid):
+            raise web.HTTPBadRequest()
+        st = next((s for s in cfg['stations'] if s['id'] == sid), None) or _BUILTIN_TIDE_BY_ID.get(sid) or {'id': sid, 'name': sid, 'adm': '', 'lat': '', 'lon': ''}
+        date_s = str(request.query.get('date') or '').strip()
+        now_dt = dt.datetime.now(_local_tz())
+        today = now_dt.date()
+        if date_s and _RE_TIDE_DATE.match(date_s):
+            try:
+                day_obj = dt.date.fromisoformat(date_s)
+            except ValueError:
+                day_obj = today
+        else:
+            day_obj = today
+        date_iso = day_obj.isoformat()
+        date_ymd = day_obj.strftime('%Y%m%d')
+        lu_info = _tide_lunar_info(day_obj)
+
+        host, key = await _tide_qw_creds()
+        has_qw = bool(host)
+        ckey = (sid, date_iso, has_qw)
+        now_m = time.monotonic()
+        force = request.query.get('refresh') == '1'
+        cached = None if force else tide_data_cache.get(ckey)
+        loc_ll = f"{st['lon']},{st['lat']}" if (st.get('lon') and st.get('lat')) else ''
+        if cached and (now_m - cached[0]) < cached[1]:
+            res_body = dict(cached[2])
+            if day_obj == today and loc_ll:
+                # Refresh coastal live weather independently every 15 min (QWeather or Open-Meteo fallback)
+                res_body['weather'] = await _tide_fetch_wx_now(request.app.get(SESSION), host if has_qw else '', key if has_qw else None, sid, loc_ll, now_m, force=False)
+            elif day_obj != today:
+                res_body['weather'] = None
+            return web.json_response({'ok': True, **res_body}, headers={'Cache-Control': 'no-store'})
+
+        async def _compute_tide() -> dict:
+            payload = None
+            delta_days = (day_obj - today).days
+            # QWeather /v7/ocean/tide serves today through +9 days (past dates always error)
+            if has_qw and 0 <= delta_days <= 9:
+                try:
+                    async def _pull_qw(sess):
+                        tasks = [weather._get(sess, host, key, '/v7/ocean/tide', {'location': sid, 'date': date_ymd})]
+                        if loc_ll:
+                            tasks.append(weather._get(sess, host, key, '/v7/astronomy/sun', {'location': loc_ll, 'date': date_ymd}))
+                            tasks.append(weather._get(sess, host, key, '/v7/astronomy/moon', {'location': loc_ll, 'date': date_ymd}))
+                            if day_obj == today:
+                                wx_hit = None if force else tide_wx_cache.get(sid)
+                                if not wx_hit or (now_m - wx_hit[0]) >= _TIDE_WX_TTL:
+                                    tasks.append(weather._get(sess, host, key, '/v7/weather/now', {'location': loc_ll, 'lang': 'zh'}))
+                        return await asyncio.gather(*tasks, return_exceptions=True)
+
+                    app_sess = request.app.get(SESSION)
+                    if app_sess is not None:
+                        results = await _pull_qw(app_sess)
+                    else:
+                        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx())) as tmp_sess:
+                            results = await _pull_qw(tmp_sess)
+                    jt = results[0] if isinstance(results[0], dict) else {}
+                    raw_h = jt.get('tideHourly') if isinstance(jt.get('tideHourly'), list) else []
+                    raw_t = jt.get('tideTable') if isinstance(jt.get('tideTable'), list) else []
+                    if raw_h or raw_t:
+                        hourly = []
+                        seen_hrs = set()
+                        for i, h_it in enumerate(raw_h[:24]):
+                            with contextlib.suppress(Exception):
+                                hhmm = _hhmm_from_iso(h_it.get('fxTime')) or f'{i:02d}:00'
+                                hr = int(hhmm.split(':')[0])
+                                hv = float(h_it.get('height'))
+                                if 0 <= hr <= 23 and hr not in seen_hrs and math.isfinite(hv):
+                                    seen_hrs.add(hr)
+                                    hourly.append({'time': hhmm, 'hour': hr, 'height': round(hv, 2)})
+                        hourly.sort(key=lambda x: x['hour'])
+                        table = []
+                        for t_it in raw_t[:6]:
+                            with contextlib.suppress(Exception):
+                                ttype = 'H' if str(t_it.get('type') or '').upper() == 'H' else 'L'
+                                tm = _hhmm_from_iso(t_it.get('fxTime'))
+                                tv = float(t_it.get('height'))
+                                if tm and math.isfinite(tv):
+                                    table.append({'time': tm, 'height': round(tv, 2), 'type': ttype})
+                        table.sort(key=lambda x: x['time'])
+                        if not hourly and table:
+                            hourly = _synth_hourly_from_table(table)
+                        jsun = results[1] if len(results) > 1 and isinstance(results[1], dict) else {}
+                        jmoon = results[2] if len(results) > 2 and isinstance(results[2], dict) else {}
+                        mp_list = jmoon.get('moonPhase') if isinstance(jmoon.get('moonPhase'), list) else []
+                        mp_idx = min(now_dt.hour if day_obj == today else 12, len(mp_list) - 1) if mp_list else 0
+                        mp0 = mp_list[mp_idx] if mp_list and isinstance(mp_list[mp_idx], dict) else {}
+                        fb_pname, fb_illum, fb_pval = _tide_astro_moon_fallback(lu_info['lunar_day'])
+                        wx_now = None
+                        if day_obj == today:
+                            if len(results) > 3 and isinstance(results[3], dict) and isinstance(results[3].get('now'), dict):
+                                n = results[3]['now']
+                                wx_now = {
+                                    'temp': str(n.get('temp') or ''),
+                                    'text': str(n.get('text') or ''),
+                                    'wind_dir': str(n.get('windDir') or ''),
+                                    'wind_scale': str(n.get('windScale') or ''),
+                                    'wind_speed': str(n.get('windSpeed') or ''),
+                                    'pressure': str(n.get('pressure') or ''),
+                                    'humidity': str(n.get('humidity') or ''),
+                                }
+                                if len(tide_wx_cache) >= 32:
+                                    tide_wx_cache.clear()
+                                tide_wx_cache[sid] = (now_m, wx_now)
+                                tide_wx_fail.pop(sid, None)
+                            elif sid in tide_wx_cache:
+                                wx_now = tide_wx_cache[sid][1]
+                        payload = {
+                            'hourly': hourly,
+                            'table': table,
+                            'sunrise': _hhmm_from_iso(jsun.get('sunrise')),
+                            'sunset': _hhmm_from_iso(jsun.get('sunset')),
+                            'moonrise': _hhmm_from_iso(jmoon.get('moonrise')),
+                            'moonset': _hhmm_from_iso(jmoon.get('moonset')),
+                            'moon_phase': str(mp0.get('name') or '') or fb_pname,
+                            'moon_illum': int(float(mp0.get('illumination') or 0)) if str(mp0.get('illumination') or '').replace('.', '', 1).isdigit() else fb_illum,
+                            'moon_value': round(float(mp0.get('value') or 0.0), 3) if str(mp0.get('value') or '').replace('.', '', 1).isdigit() else fb_pval,
+                            'weather': wx_now,
+                            'offline': False,
+                            'source': '和风海洋潮汐',
+                        }
+                except Exception:
+                    payload = None
+
+            if payload is None:
+                payload = _offline_tide_payload(st, day_obj, lu_info)
+                if day_obj == today and loc_ll:
+                    payload['weather'] = await _tide_fetch_wx_now(request.app.get(SESSION), '', None, sid, loc_ll, now_m, force=force)
+            _enrich_tide_metrics(payload, lu_info['lunar_day'])
+            body_out = {
+                'station': st,
+                'date': date_iso,
+                'weekday': ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][day_obj.weekday()],
+                'lunar': lu_info['lunar_str'],
+                'lunar_day': lu_info['lunar_day'],
+                'tide_kind': lu_info['tide_kind'],
+                **payload,
+            }
+            ttl = _TIDE_LIVE_TTL if not payload.get('offline') else (_TIDE_OFFLINE_ERR_TTL if has_qw else _TIDE_OFFLINE_NOCRED_TTL)
+            if len(tide_data_cache) >= 48:
+                tide_data_cache.clear()
+            tide_data_cache[ckey] = (time.monotonic(), ttl, body_out)
+            return body_out
+
+        # Coalesce concurrent requests for the same (station, date) to avoid duplicate QWeather bursts
+        inflight = None if force else tide_inflight.get(ckey)
+        if inflight is None or inflight.done():
+            inflight = asyncio.create_task(_compute_tide())
+            tide_inflight[ckey] = inflight
+            inflight.add_done_callback(lambda _t, k=ckey, task=inflight: tide_inflight.pop(k, None) if tide_inflight.get(k) is task else None)
+        res_body = await asyncio.shield(inflight)
+        return web.json_response({'ok': True, **res_body}, headers={'Cache-Control': 'no-store'})
+
+    app.router.add_get('/api/home/tide/config', tide_config_api)
+    app.router.add_post('/api/home/tide/config', tide_config_api)
+    app.router.add_get('/api/home/tide/stations', tide_stations_api)
+    app.router.add_get('/api/home/tide/data', tide_data_api)
     app.router.add_get('/api/home/checkins', checkins_api)
     app.router.add_post('/api/home/checkins', checkins_api)
     app.router.add_post('/api/home/countdowns/tool', post_countdown_tool)

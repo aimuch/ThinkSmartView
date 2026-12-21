@@ -7,7 +7,7 @@ import time
 
 MINUTES = (15, 25, 45)
 BREAK = 5
-SOUNDS = ('rain', 'birds', 'ocean', 'fan', 'white')
+SOUNDS = ('rain', 'birds', 'ocean', 'fan', 'white', 'pink', 'brown')
 MAX_LAYERS = 2
 
 

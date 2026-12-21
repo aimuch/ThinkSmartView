@@ -26,6 +26,21 @@ path=/usr/local/bin/thinksmart-kiosk-app
 watch=true
 EOF
 
+# Whenever Weston stops, this console shows through for a moment. Empty it and hide the cursor, so that is
+# plain black (from fubin0478/thinksmart-view r94).
+[ -t 0 ] && printf '\033[r\033[H\033[2J\033[3J\033[?25l' >&0 2>/dev/null
+
 # --debug: lets weston-screenshooter capture the screen (the gateway admin's「截一张」, 设计画布第 83 块);
-# only programs in this session can use it
+# only programs in this session can use it.
+# Weston 13 stops itself when the display driver reports a frame time that goes backwards (the screen goes
+# black for 2-3 s, then the home page). libweston_frametime.so repeats the last time instead (source:
+# weston_frametime.c, from fubin0478/thinksmart-view r94; Weston only, it clears LD_PRELOAD for the browser).
+# The trial run makes sure Weston starts with it and is the version it was made for.
+GUARD=/usr/local/lib/libweston_frametime.so
+if [ -r "$GUARD" ]; then
+    case "$(LD_PRELOAD="$GUARD" weston --version 2>/dev/null)" in
+        "weston 13."*) exec env LD_PRELOAD="$GUARD" weston --debug --config="$CFG" ;;
+    esac
+    echo "weston-frametime: $GUARD does not work with this Weston, starting without it" >&2
+fi
 exec weston --debug --config="$CFG"

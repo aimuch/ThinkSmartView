@@ -91,3 +91,41 @@ async def test_remote_requires_local_transport(monkeypatch):
     assert c.remote_control.capability is None
     await c.remote_control.receive(command(c, 'reboot'), time.monotonic())
     assert not ran and not acks
+
+
+@pytest.mark.asyncio
+async def test_admin_volume_and_brightness(monkeypatch):
+    """网关后台拖了音量、亮度：心跳报上现在的值，回复里的 live 设上；后台盯着（fast）时每秒查一次。"""
+    c, _, events, _ = fixture(monkeypatch)
+    sent, set_to = [], {}
+    c.volume = 40
+
+    async def hub(path, body):
+        sent.append(body)
+        return {'ok': True, 'count': 0, 'live': {'volume': 70, 'brightness': 30}, 'fast': 1}
+    c._hub_http = hub
+
+    async def set_volume(v, source='page'):
+        set_to['volume'] = (v, source)
+        c.volume = v
+        return v
+
+    async def set_brightness(level=None, change=None):
+        set_to['brightness'] = level
+        return {'level': level, 'dimmed': False}
+    c.set_volume, c.set_brightness = set_volume, set_brightness
+    data = await c.poll_reports()
+    assert sent[0]['live']['volume'] == 40 and 'brightness' in sent[0]['live'] and 'dark' in sent[0]['live']
+    assert set_to == {'volume': (70, 'admin'), 'brightness': 30} and data['fast'] == 1
+    c._hub_http = lambda path, body: hub(path, body)
+    naps = []
+
+    async def nap(s):
+        naps.append(s)
+        raise asyncio.CancelledError
+    from thinksmart_client import app as app_mod
+    monkeypatch.setattr(app_mod.alarms, 'clock_synced', lambda: False)   # 睡眠时段那一步不管
+    monkeypatch.setattr(asyncio, 'sleep', nap)
+    with pytest.raises(asyncio.CancelledError):
+        await c._report_poller()
+    assert naps == [1]

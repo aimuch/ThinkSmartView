@@ -97,12 +97,16 @@ class Hub:
         except ConnectionClosed:
             return False
 
-    async def send_audio(self, packet):
-        if self.ws is not None:
-            try:
-                await self.ws.send(packet)
-            except ConnectionClosed:
-                pass
+    async def send_audio(self, packet, expected_ws=None):
+        """True: sent. expected_ws: only on that connection (the remote's sentence must not go on over a new one)."""
+        ws = self.ws
+        if ws is None or (expected_ws is not None and ws is not expected_ws):
+            return False
+        try:
+            await ws.send(packet)
+            return True
+        except ConnectionClosed:
+            return False
 
     async def close(self):
         ws = self.ws

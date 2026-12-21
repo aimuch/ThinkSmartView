@@ -102,7 +102,7 @@ async def test_switch_needs_install_and_restarts(monkeypatch):
     monkeypatch.setattr(a, 'start', lambda: started.append(a.shown_name()))
     await a.set(enabled=True)
     await a.set(name='书桌音箱')
-    assert started == ['小麦', '书桌音箱'] and a.saved() == {'enabled': True, 'name': '书桌音箱'}
+    assert started == ['小麦', '书桌音箱'] and a.saved() == {'enabled': True, 'name': '书桌音箱', 'mirror': False, 'mirror_h265': False}
     await a.set_device_name('书房')                    # 自己起过名字：不变
     assert a.shown_name() == '书桌音箱'
     await a.set(enabled=False)

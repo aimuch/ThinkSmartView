@@ -51,6 +51,7 @@ const ui = {
   ptt: false,
   alarms: { synced: true, items: [], missed: [], ringing: null, volume: 70, tone: 'coffee', tones: {} },
   bluetooth: null,
+  remote: null,
   wake: null,   // wake words (wake_words.py): {words: [{label, pinyin}], primary, custom, recording, max}
 };
 const wakeName = () => esc((ui.wake && ui.wake.primary) || '小麦小麦');
@@ -621,6 +622,7 @@ const handlers = {
     if (s.calendar) ui.calendar = s.calendar;
     if (s.alarms) ui.alarms = s.alarms;
     if (s.bluetooth) ui.bluetooth = s.bluetooth;
+    if (s.remote) setRemote(s.remote);
     if (s.wake_words) ui.wake = s.wake_words;
     if (s.broadcast) ui.broadcast = s.broadcast;
     if (s.looks) ui.looks = s.looks;
@@ -691,6 +693,7 @@ const handlers = {
   bluetooth(b) {
     ui.bluetooth = b; renderBluetooth();
   },
+  remote(r) { setRemote(r); },
   wake_words(w) {
     ui.wake = w; renderWake(); renderStatus(); renderBright();
   },

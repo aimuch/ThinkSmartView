@@ -11,6 +11,7 @@
    小麦 #7c8cff · 音乐 #3ddc97 · 计时 #ff8a5c · 留言 #f5c04a · 服务器 #5ab8ff · ok/warn/bad #3ddc97/#f5c04a/#ff6b6b */
 :root {
   --bg: #0a101c; --card: #121a2b; --ctl: #1d2840; --ctl2: #24314d; --line: #232e45; --inset: #0d1524;
+  --sky: #17273c; --land: #0d1422; --ridge-far: rgba(148,176,224,.08); --arc: rgba(180,191,212,.30); --sun: #f5b942; --sun-halo: rgba(245,185,66,.26);
   --t1: #f2f5fb; --t2: #b4bfd4; --t3: #8a96ad;
   --xz: #7c8cff; --mu: #3ddc97; --fo: #ff8a5c; --ms: #f5c04a; --sv: #5ab8ff;
   --ok: #3ddc97; --warn: #f5c04a; --bad: #ff6b6b; --today: #3b6df0;
@@ -53,6 +54,7 @@ body.no-dict #tlTabs [data-tl="dict"] { display: none; }
 body.no-schedule #tlTabs [data-tl="sched"] { display: none; }
 body.no-fx #tlTabs [data-tl="fx"] { display: none; }
 body.no-worldclock #tlTabs [data-tl="worldclock"] { display: none; }
+body.no-tide #tlTabs [data-tl="tide"] { display: none; }
 body:not(.no-worldclock) .h-left { cursor: pointer; transition: opacity .12s ease; }
 body:not(.no-worldclock) .h-left:active { opacity: .82; transition-duration: .05s; }
 body.no-focus #mdFocus, body.no-focus #tpLive { display: none !important; }
@@ -64,6 +66,8 @@ body.no-alarms #mpTabAlarm { display: none; }
 body.no-messages #mpTabMsg { display: none; }
 body.no-checkins #sMedBar, body.no-checkins [data-open-chk], body.no-checkins #mpTabCheckin { display: none; }
 body.no-countdown #calCdPill { display: none !important; }
+body.no-muse .app[data-app="muse"] { display: none; }
+body.no-photos .app[data-app="photos"] { display: none; }
 
 /* press feedback: transform only, short */
 .app, .qk, .m-art, .m-btn, .m-qbtn, .m-sleep, .s-btn, .s-all, .btn, .chip, .cal-now, .w-upd, .w-day, .wp-ref, .wp-alert, .wp-idx, .wp-drow, .amb-card, .amb-rec, .amb-lay, .tp-tab, .tp-pm, .tp-opt, .tp-go, .tp-home, .tp-live, .ta-sc, .ta-adv, .ta-play, .ta-sleep, .tr-btn, .tr-mini, .reply-mic, .reply-q, .v-play-btn, .mlist .msg .ack, .modal h3 > button { transition: transform .12s cubic-bezier(.22,1,.36,1); }
@@ -677,7 +681,7 @@ html[data-theme="light"] #mdSleep.on { color: var(--mu-ink); }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes breathe { from { opacity: .3; } to { opacity: 1; } }
-body.paused #wIcon *, body.still #wIcon *, body.wp-open #wIcon *, body.overlay-open #wIcon *, body.paused #wpIcon *, body.still #wpIcon *, .wpage:not(.show) #wpIcon * { animation: none !important; will-change: auto !important; }
+body.paused #wIcon *, body.still #wIcon *, body.wp-open #wIcon *, body.tl-open #wIcon *, body.overlay-open #wIcon *, body.paused #wpIcon *, body.still #wpIcon *, .wpage:not(.show) #wpIcon * { animation: none !important; will-change: auto !important; }
 body.paused .shade, body.paused .modal, body.paused .tpage, body.paused .wpage { transition: none !important; }
 body.enter .card, body.enter .app, body.enter .qk { animation: rise .24s cubic-bezier(.22,1,.36,1) backwards; }
 body.enter .top .card:nth-child(2), body.enter .mid .card:nth-child(2) { animation-delay: .03s; }
@@ -717,7 +721,8 @@ body.enter .dock > * { animation-delay: .06s; }
 .wpage:focus, .wpage:focus-visible { outline: none; }
 .wpage.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .16s ease, visibility 0s linear 0s; }
 .wp-head { height: 56px; flex: none; display: flex; align-items: center; gap: 12px; }
-.wp-cities { height: 52px; padding: 4px; border-radius: 18px; background: var(--card); display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.wp-cities { height: 52px; padding: 4px; border-radius: 18px; background: var(--card); display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 600px; overflow-x: auto; scrollbar-width: none; }
+.wp-cities::-webkit-scrollbar { display: none; }
 .wp-ctab { height: 44px; padding: 0 14px; border-radius: 14px; background: transparent; color: var(--t2); font-size: 18px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .wp-ctab em { font-style: normal; font-size: 16px; font-weight: 700; color: var(--t3); }
 .wp-ctab.on { background: var(--ctl); color: var(--t1); box-shadow: inset 0 0 0 2px var(--sv); }
@@ -860,9 +865,11 @@ html[data-theme="light"] .tr-btn.act { box-shadow: 0 0 0 1px var(--line); }
 html[data-theme="light"] .app .ai { background: var(--ctl) !important; color: var(--t1); }
 html[data-theme="light"] .app[data-app="xiaozhi"] .ai { background: #d5dae8 !important; color: #364770; }
 html[data-theme="light"] .app[data-app="music"] .ai { background: #c7dfda !important; color: #0b6864; }
+html[data-theme="light"] .app[data-app="photos"] .ai { background: #f3d2e4 !important; color: #9c2564; }
 html[data-theme="light"] .app[data-app="focus"] .ai { background: #f2d1b6 !important; color: #9c4606; }
 html[data-theme="light"] .app[data-app="messages"] .ai { background: #eed9b6 !important; color: #84510a; }
 html[data-theme="light"] .app[data-app="server"] .ai { background: #cedbf0 !important; color: #285498; }
+html[data-theme="light"] .app[data-app="muse"] .ai { background: linear-gradient(180deg, #ffffff, #f1f2f4) !important; box-shadow: 0 0 0 1px rgba(40, 30, 20, .1); }
 html[data-theme="light"] .app .ab { color: #ffffff; }
 /* rings: the scripts write dark-theme stroke colours; map each to its light twin */
 html[data-theme="light"] circle[stroke="#1a2438"] { stroke: #dad2c6; }
@@ -884,34 +891,36 @@ html[data-theme="light"] circle[fill="#fff2bd"], html[data-theme="light"] circle
 html[data-theme="light"] .w-upd:active { background: var(--ctl); }
 html[data-theme="light"] .m-seek-tip { background: var(--t1); color: #faf8f4; border-color: var(--t1); }
 
-/* ===== 浅色主页的时间区 (2026-11-12): the clock card of the light theme — greeting, light digits, a sky that follows the time of day,
-   and the dotted sun path over the hills with 日出 / 距日落 / 日落. Same weather sizes; the column is only packed tighter. ===== */
+/* ===== 主页时间与天气区（深色与浅色统一采用相同比例、排版、字号与日出日落弧线） ===== */
+.hero[data-sky="dawn"] { --sky: #28202c; }
+.hero[data-sky="dusk"] { --sky: #291e27; }
+.hero[data-sky="night"] { --sky: #0e1627; }
 html[data-theme="light"] .hero[data-sky="dawn"] { --sky: #edd1be; }
 html[data-theme="light"] .hero[data-sky="dusk"] { --sky: #eac8b9; }
 html[data-theme="light"] .hero[data-sky="night"] { --sky: #cfd3e0; }
-html[data-theme="light"] .hero { padding: 14px 30px 16px; justify-content: flex-start; gap: 6px;
+.hero { padding: 14px 30px 16px; justify-content: flex-start; gap: 6px;
   background: linear-gradient(180deg, var(--sky) 0%, var(--card) 58%, var(--card) 308px, var(--land) 308px); }
-html[data-theme="light"] .h-top { height: 224px; flex: none; }
-html[data-theme="light"] .h-line { display: none; }
-html[data-theme="light"] .h-left { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 150px 42px; grid-template-areas: "time time" "date lunar"; align-content: start; padding-top: 15px; row-gap: 17px; column-gap: 14px; }
-html[data-theme="light"] .h-lunar { display: contents; }
-/* 11-12: no greeting and no festival / solar-term pill above the time in the light theme */
-html[data-theme="light"] .tags { display: none; }
-html[data-theme="light"] .time { grid-area: time; height: 150px; line-height: 150px; font-weight: 400; margin: 0 0 0 -6px; }
-html[data-theme="light"] .date { grid-area: date; font-size: 32px; line-height: 42px; align-self: baseline; }
-html[data-theme="light"] .lunar { grid-area: lunar; font-size: 21px; line-height: 42px; align-self: baseline; overflow: hidden; text-overflow: ellipsis; }
-html[data-theme="light"] .w-src { height: 22px; margin-top: -2px; }
-html[data-theme="light"] .w-upd { margin-top: -11px; margin-bottom: -11px; }
-html[data-theme="light"] .w-now { height: 92px; margin-top: 0; }
-html[data-theme="light"] .w-ico, html[data-theme="light"] .w-ico svg { width: 98px; height: 98px; }
-html[data-theme="light"] .w-temp { font-size: 98px; line-height: 92px; }
-html[data-theme="light"] .w-foot { margin-top: 14px; gap: 18px; }
-html[data-theme="light"] .w-sub { gap: 7px; }
-html[data-theme="light"] .w-text { font-size: 26px; line-height: 30px; }
-html[data-theme="light"] .w-air { height: 32px; }
-html[data-theme="light"] .w-sep { height: 64px; }
-html[data-theme="light"] .w-meta { row-gap: 2px; font-size: 19px; line-height: 24px; }
-html[data-theme="light"] .sunband { display: block; position: relative; height: 64px; flex: none; }
+.h-top { height: 224px; flex: none; }
+.h-line { display: none; }
+.h-left { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 150px 42px; grid-template-areas: "time time" "date lunar"; align-content: start; padding-top: 15px; row-gap: 17px; column-gap: 14px; }
+.h-lunar { display: contents; }
+/* 深浅主题统一隐藏时间上方标签条，保持一致的比例和干净排版 */
+.tags { display: none; }
+.time { grid-area: time; height: 150px; line-height: 150px; font-weight: 400; margin: 0 0 0 -6px; }
+.date { grid-area: date; font-size: 32px; line-height: 42px; align-self: baseline; }
+.lunar { grid-area: lunar; font-size: 21px; line-height: 42px; align-self: baseline; overflow: hidden; text-overflow: ellipsis; }
+.w-src { height: 22px; margin-top: -2px; }
+.w-upd { margin-top: -11px; margin-bottom: -11px; }
+.w-now { height: 92px; margin-top: 0; }
+.w-ico, .w-ico svg { width: 98px; height: 98px; }
+.w-temp { font-size: 98px; line-height: 92px; }
+.w-foot { margin-top: 14px; gap: 18px; }
+.w-sub { gap: 7px; }
+.w-text { font-size: 26px; line-height: 30px; }
+.w-air { height: 32px; }
+.w-sep { height: 64px; }
+.w-meta { row-gap: 2px; font-size: 19px; line-height: 24px; }
+.sunband { display: block; position: relative; height: 64px; flex: none; }
 .sb-svg { position: absolute; left: -30px; top: 0; width: 806px; height: 64px; display: block; overflow: visible; }
 .sb-far { fill: var(--ridge-far); }
 .sb-near { fill: var(--land); }
@@ -924,8 +933,9 @@ html[data-theme="light"] .sunband { display: block; position: relative; height: 
 .sb-set { left: 642px; }
 .sb-left { left: 340px; width: 286px; text-align: center; bottom: 4px; }
 .sb-rise b, .sb-set b { color: var(--t1); font-weight: 700; }
-html[data-theme="light"] .w-days .w-day { height: 74px; background: rgba(252,249,244,.56); box-shadow: 0 0 0 1px rgba(23,25,28,.05); }
-html[data-theme="light"] .lunar .ly { display: none; }
+.w-days .w-day { height: 74px; background: rgba(24,35,56,.78); box-shadow: 0 0 0 1px rgba(180,191,212,.09); }
+html[data-theme="light"] .w-days .w-day { background: rgba(252,249,244,.56); box-shadow: 0 0 0 1px rgba(23,25,28,.05); }
+.lunar .ly { display: none; }
 /* ===== 2026-11-13 polish (Claude UI polish). One layer at the end, so the rules above stay as they were. ===== */
 /* lighter 浅色: warm-white cards above a sand page, so page / card / control separate */
 html[data-theme="light"] { --bg: #e3dbce; --card: #f6f2ea; --ctl: #e8e1d5; --ctl2: #dbd3c6; --line: #d6cdbf; --inset: #eee8de; --land: #e6dfd3; --run-bg: #e3dbce; --line2: #c3b9aa; --t3: #5a5c61; --t4: #77787c; }
@@ -1423,13 +1433,13 @@ html[data-theme="light"] .qk.on svg, html[data-theme="light"] .qk.on small { col
   #calCard { grid-column: 2; grid-row: 2; }
   body.no-calendar #side { grid-column: 1 / -1; }
   #musicCard { grid-column: 1 / -1; grid-row: 3; }
-  html[data-theme="light"] .h-left { column-gap: 10px; }
-  html[data-theme="light"] .date { font-size: 30px; }
-  html[data-theme="light"] .sunband { overflow: hidden; margin: 0 -30px; padding: 0 30px; }
-  html[data-theme="light"] .sb-svg { left: 0; width: 768px; }
-  html[data-theme="light"] .sb-rise { left: 124px; width: 214px; }
-  html[data-theme="light"] .sb-left { left: 356px; width: 264px; }
-  html[data-theme="light"] .sb-set { left: 638px; }
+  .h-left { column-gap: 10px; }
+  .date { font-size: 30px; }
+  .sunband { overflow: hidden; margin: 0 -30px; padding: 0 30px; }
+  .sb-svg, html[data-theme="light"] .sb-svg { left: 0; width: 768px; }
+  .sb-rise { left: 124px; width: 214px; }
+  .sb-left { left: 356px; width: 264px; }
+  .sb-set { left: 638px; }
 
   /* 正在发生的事：竖长卡片，计时圈放大居中，按钮一排在底下 */
   #side .focus-box { flex-direction: column; align-items: stretch; justify-content: space-between; gap: 10px; }
@@ -2121,18 +2131,31 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
 @media (orientation: portrait) { .wp-hhm { line-height: 20px; } .wp-htop { gap: 0; } .wp-hsvg { top: 76px; } }
 </style>
 <style id="ts-portrait-font-opt">
-/* 2026-12-08：竖版主页日历与「接下来」条放大字号并重平衡行高（12+404+10+384+10+96+10+220+10+112+12 = 1280px；横版不变） */
+/* 2026-12-13：竖版重平衡行高——收窄「接下来」条至 68px，腾出 28px 补给顶部时间天气卡至 432px（12+432+10+384+10+68+10+220+10+112+12 = 1280px；横版不变） */
 @media (orientation: portrait) {
   body.dock-one .wrap {
     padding: 12px 16px 12px;
     row-gap: 10px;
     column-gap: 12px;
     grid-template-columns: minmax(0, 1fr) 428px;
-    grid-template-rows: 404px 384px 96px 220px minmax(0, 1fr);
+    grid-template-rows: 432px 384px 68px 220px minmax(0, 1fr);
   }
   body.dock-one.no-music .wrap {
-    grid-template-rows: 404px 420px 96px minmax(0, 1fr);
+    grid-template-rows: 432px 420px 68px minmax(0, 1fr);
   }
+  /* 竖版顶部时间天气卡扩高至 432px（18+244+6+64+8+76+16 = 432px，日出弧线底缘 332px 与山坡底色齐平，深浅主题一致） */
+  body.dock-one .hero {
+    padding: 18px 30px 16px;
+    gap: 6px;
+    background: linear-gradient(180deg, var(--sky) 0%, var(--card) 58%, var(--card) 332px, var(--land) 332px);
+  }
+  body.dock-one .h-top { height: 244px; }
+  body.dock-one .h-left { grid-template-rows: 162px 42px; padding-top: 18px; row-gap: 22px; }
+  body.dock-one .time { height: 162px; line-height: 162px; }
+  body.dock-one .w-now { height: 98px; margin-top: 6px; }
+  body.dock-one .w-foot { margin-top: 22px; }
+  body.dock-one .w-days { margin-top: 2px; }
+  body.dock-one .w-days .w-day { height: 76px; }
   body.dock-one #dock.dock-row .app { gap: 8px; }
   /* 竖版日历 428×384px，日期 24px、农历和节气 16px、星期 17px、月标题 26px。 */
   body.dock-one #calCard { padding: 10px 10px 8px; }
@@ -2143,13 +2166,14 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
   body.dock-one .cd small { font-size: 16px; line-height: 18px; margin-top: 0; }
   body.dock-one .cd.has-cd small { font-size: 15px; line-height: 17px; letter-spacing: -1px; }
   body.dock-one .cd i { top: 2px; right: 2px; }
-  /* 竖版日历下方「接下来」（周末 / 冬至 / 节假 / 提醒）：条目增高至 96px，标题 23px、副标题 19px */
+  /* 竖版日历下方「接下来」（周末 / 冬至 / 元旦 / 提醒）：收窄至 68px，标题 20px、副标题 16px */
+  body.dock-one #upNext { border-radius: 22px; }
   body.dock-one .un { gap: 10px; padding: 0 8px 0 12px; }
-  body.dock-one .un + .un::before { top: 22px; bottom: 22px; }
-  body.dock-one .un-i { width: 42px; height: 42px; border-radius: 14px; }
-  body.dock-one .un-i svg { width: 24px; height: 24px; }
-  body.dock-one .un-t b { font-size: 23px; line-height: 30px; font-weight: 700; }
-  body.dock-one .un-t small { font-size: 19px; line-height: 26px; font-weight: 400; margin-top: 2px; }
+  body.dock-one .un + .un::before { top: 16px; bottom: 16px; }
+  body.dock-one .un-i { width: 38px; height: 38px; border-radius: 12px; }
+  body.dock-one .un-i svg { width: 22px; height: 22px; }
+  body.dock-one .un-t b { font-size: 20px; line-height: 24px; font-weight: 700; }
+  body.dock-one .un-t small { font-size: 16px; line-height: 20px; font-weight: 400; margin-top: 1px; }
 }
 </style>
 <style id="claude-r28">
@@ -2174,6 +2198,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 <svg width="0" height="0" style="position:absolute;overflow:hidden;pointer-events:none" aria-hidden="true">
   <defs>
     <radialGradient id="wg-sun" cx="38%" cy="34%" r="65%"><stop offset="0%" stop-color="#fff4b2"/><stop offset="48%" stop-color="#ffd24c"/><stop offset="100%" stop-color="#ff9d1c"/></radialGradient>
+    <linearGradient id="tsMuseInk" x1="4" y1="7" x2="20" y2="17" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0a56ec"/><stop offset="1" stop-color="#1c96ff"/></linearGradient>
     <linearGradient id="wg-ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffe484"/><stop offset="100%" stop-color="#ffb129"/></linearGradient>
     <linearGradient id="wg-moon" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff4c2"/><stop offset="100%" stop-color="#f5c65d"/></linearGradient>
     <linearGradient id="wg-cloud" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f5f9ff"/><stop offset="58%" stop-color="#d8e4f6"/><stop offset="100%" stop-color="#b8cbe6"/></linearGradient>
@@ -2193,6 +2218,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
         <button class="tp-md" data-tl="sched" role="tab" aria-selected="false" type="button">课程表</button>
         <button class="tp-md" data-tl="fx" role="tab" aria-selected="false" type="button">汇率换算</button>
         <button class="tp-md" data-tl="worldclock" role="tab" aria-selected="false" type="button">世界时钟</button>
+        <button class="tp-md" data-tl="tide" role="tab" aria-selected="false" type="button">潮汐</button>
         <button class="tp-md" data-tl="meds" role="tab" aria-selected="false" type="button">吃药提醒</button>
         <button class="tp-md" data-tl="cd" role="tab" aria-selected="false" type="button">倒数日</button>
       </div>
@@ -2229,6 +2255,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
       <div class="tl-pane" id="tlSchedPane" aria-label="双孩全屏大字课程表"></div>
       <div class="tl-pane" id="tlFxPane" aria-label="全球实时汇率换算"></div>
       <div class="tl-pane" id="tlWcPane" aria-label="全球多时区世界时钟"></div>
+      <div class="tl-pane" id="tlTidePane" aria-label="全国沿海潮汐预报"></div>
       <div class="tl-pane md-pane" id="tlMedPane" aria-label="吃药提醒"></div>
       <div class="tl-pane md-pane" id="tlCdPane" aria-label="倒数日"></div>
     </div>
@@ -2248,7 +2275,7 @@ const $ = id => document.getElementById(id);
 const visible = true;
 const pluginOn = () => true;
 const tpOpen = () => false;   // 上游的专注页：这里没有
-const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock', 'meds', 'cd'];
+const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock', 'tide', 'meds', 'cd'];
 let sunTimes = null;   // 世界时钟「本地」那张用；这里没有主页的日出日落，按城市自己算
 const etagCache = new Map();
 function post(msg) { try { parent.postMessage(Object.assign({ tools: true }, msg), '*'); } catch (e) {} }
@@ -2310,6 +2337,23 @@ function wKind(code) {
   return k;
 }
 const wIcon = code => `<svg viewBox="0 0 64 64">${WI[wKind(code)]}</svg>`;
+function scrollToolTabIntoView(btn, smooth = true) {
+  const bar = $('tlTabs');
+  if (!bar || !btn || bar.scrollWidth <= bar.clientWidth + 2) return;
+  const br = bar.getBoundingClientRect();
+  const er = btn.getBoundingClientRect();
+  if (!br.width || !er.width) return;
+  const pad = 16;
+  let target = bar.scrollLeft;
+  if (er.left < br.left + pad) target -= (br.left + pad - er.left);
+  else if (er.right > br.right - pad) target += (er.right - (br.right - pad));
+  else return;
+  target = Math.max(0, Math.min(bar.scrollWidth - bar.clientWidth, Math.round(target)));
+  if (smooth && typeof bar.scrollTo === 'function') {
+    try { bar.scrollTo({ left: target, behavior: 'smooth' }); return; } catch (_) {}
+  }
+  bar.scrollLeft = target;
+}
 function lastToolTab() {
   const avail = enabledToolTabs();
   try {
@@ -2338,11 +2382,14 @@ function setToolTab(tab, fromTab = false) {
   p.dataset.tool = t;
   try { localStorage.setItem('ts.toolTab', t); } catch (e) {}   // 2026-12-03 Claude：底栏「工具箱」回到上次用的工具
   const bar = $('tlTabs');
+  let activeBtn = null;
   if (bar) bar.querySelectorAll('[data-tl]').forEach(b => {
     const on = b.dataset.tl === t;
     toggleCls(b, 'on', on);
     setAttr(b, 'aria-selected', on);
+    if (on) activeBtn = b;
   });
+  if (activeBtn) requestAnimationFrame(() => scrollToolTabIntoView(activeBtn, fromTab));
   if (t === 'calc') {
     if (typeof window.stopStudyTools === 'function') window.stopStudyTools();
     renderCalcUi();
@@ -2369,7 +2416,7 @@ function closeToolPage() {
 }
 /* ---------- modal helpers ---------- */
 function syncOverlayOpenCls() {
-  document.body.classList.toggle('overlay-open', !!($('tpage')?.classList.contains('show') || $('cpage')?.classList.contains('show') || $('modal')?.classList.contains('show')));
+  document.body.classList.toggle('overlay-open', !!($('tpage')?.classList.contains('show') || $('cpage')?.classList.contains('show') || $('musePage')?.classList.contains('show') || $('photoFramePage')?.classList.contains('show') || $('modal')?.classList.contains('show')));
 }
 let modalEpoch = 0, modalFocus = null, modalCleanT = 0, onModalCloseHook = null;
 function openModal(html, wide = false, setup = null) {
@@ -3113,12 +3160,38 @@ window.addEventListener('keydown', e => {
   const k = map[e.key] || (/^[0-9.+^%()!]$/.test(e.key) ? e.key : '');
   if (k) { e.preventDefault(); handleCalcKey(k); }
 });
-if ($('tlHome')) bindFastPress($('tlHome'), closeToolPage);
-if ($('tlTabs')) $('tlTabs').addEventListener('pointerdown', e => {
-  if (e.button && e.button !== 0) return;
-  const b = e.target.closest('[data-tl]');
-  if (b) { e.preventDefault(); setToolTab(b.dataset.tl, true); }
-});
+if ($('tlHome')) $('tlHome').addEventListener('click', closeToolPage);
+if ($('tlTabs')) {
+  const tlBar = $('tlTabs');
+  let tlDrag = null, tlDragSkipUntil = 0;
+  tlBar.addEventListener('pointerdown', e => {
+    if (e.button && e.button !== 0) return;
+    if (e.pointerType === 'mouse' && tlBar.scrollWidth > tlBar.clientWidth + 2) {
+      tlDrag = { id: e.pointerId, x0: e.clientX, sl0: tlBar.scrollLeft, moved: false };
+    }
+  });
+  tlBar.addEventListener('pointermove', e => {
+    if (!tlDrag || e.pointerId !== tlDrag.id) return;
+    const dx = e.clientX - tlDrag.x0;
+    if (!tlDrag.moved && Math.abs(dx) >= 8) {
+      tlDrag.moved = true;
+      try { tlBar.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    if (tlDrag.moved) tlBar.scrollLeft = tlDrag.sl0 - dx;
+  });
+  const endTlDrag = e => {
+    if (!tlDrag || e.pointerId !== tlDrag.id) return;
+    if (tlDrag.moved) tlDragSkipUntil = performance.now() + 260;
+    tlDrag = null;
+  };
+  tlBar.addEventListener('pointerup', endTlDrag);
+  tlBar.addEventListener('pointercancel', endTlDrag);
+  tlBar.addEventListener('click', e => {
+    if (tlDragSkipUntil && performance.now() < tlDragSkipUntil) { e.preventDefault(); return; }
+    const b = e.target.closest('[data-tl]');
+    if (b) setToolTab(b.dataset.tl, true);
+  });
+}
 
 
 // 在这里点着也算有人在用：告诉外层（不然待机页会在用着的时候盖上来），最多 2 秒一次

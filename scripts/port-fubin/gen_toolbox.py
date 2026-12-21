@@ -65,17 +65,37 @@ out.append('''def _trim_idle_heap() -> bool:
     return False
 
 ''')
-for a,b in ((216,237),(240,246),(265,287),(1881,1888),(3010,3018),(3021,3044),(3047,3057)):
+for a,b in ((308,329),(332,338),(357,379),(3232,3239),(4418,4426),(4429,4452),(4455,4467)):
+    out.append(L(a,b)); out.append('\n')
+# 上游 v1.2.2～v1.2.7 新代码用到的小函数（潮汐、世界时钟、吃药提醒）：时区、SSL、数值、Open-Meteo 天气（没 Key 时潮汐的实时天气走它）
+out.append('''
+
+def _tz_key(tz=None) -> str:
+    \"\"\"时区的 IANA 名字（上游走 thinksmart_tz；这里没有那个模块）。\"\"\"
+    tz_obj = LOCAL_TZ if tz is None else tz
+    return getattr(tz_obj, 'key', None) or str(tz_obj)
+
+
+async def qweather_jwt_fast():
+    \"\"\"和风天气的 JWT：这里不用和风（weather_credentials 是空的），潮汐的实时天气走 Open-Meteo。\"\"\"
+    return None
+
+
+def qweather_headers(_key):
+    return {}, ''
+
+''')
+for a,b in ((146,151),(233,233),(279,279),(283,288),(1286,1293),(1327,1358),(1370,1422)):
     out.append(L(a,b)); out.append('\n')
 out.append('''
-# 倒数日 / 纪念日 / 生日（CountdownStore，上游 3150-3949 行）用到农历
+# 倒数日 / 纪念日 / 生日（CountdownStore，上游 4563-5362 行）用到农历
 import calendar as _pycal   # noqa: E402
 from .lunar_python import Lunar, LunarMonth, LunarYear, Solar   # noqa: E402
 _ORIG_SOLAR = Solar
 COUNTDOWN_PATH = STATE / 'countdowns.json'
 ''')
-out.append("FAMILY = ('爸爸', '妈妈', '大宝', '二宝', '爷爷', '奶奶')   # 倒数日「谁的」可选（上游写的是它自家的名字）"); out.append(L(184,184))
-out.append(L(3150,3949))
+out.append("FAMILY = ('爸爸', '妈妈', '大宝', '二宝', '爷爷', '奶奶')   # 倒数日「谁的」可选（上游写的是它自家的名字）"); out.append(L(276,276))
+out.append(L(4563,5362))
 out.append('''
 
 def get_config_city():
@@ -122,12 +142,13 @@ def register(app, hub_http=None):
         pass        # 只听 127.0.0.1：本机的语音工具（mcp.py）直接调
 
 ''')
-for a,b in ((3968,3969),(4038,4051),(4155,4163),(4407,4410),(4461,4462)):
+for a,b in ((5381,5382),(5453,5466),(5598,5606),(5852,5855),(5906,5907)):
     out.append(L(a,b)); out.append('\n')
-out.append(L(3978,3989))
+out.append(L(5391,5402))
 out.append('''    countdowns = CountdownStore(STATE / 'countdowns.json')
     cd_conv_memo = {}
     toolbox_reapers = []
+    toolbox_inflight_dicts = []
 
     async def _toolbox_session(app_):
         app_[SESSION] = aiohttp.ClientSession(trust_env=False)
@@ -137,7 +158,7 @@ out.append('''    countdowns = CountdownStore(STATE / 'countdowns.json')
     app.cleanup_ctx.append(_toolbox_session)
 
 ''')
-blk=L(5366,5367) + '\n' + L(5838,6233) + '\n' + L(6452,8503) + '''
+blk=L(7270,7271) + '\n' + L(7756,8205) + '\n' + L(8453,11197) + '''
     app.router.add_post('/api/home/countdowns/tool', post_countdown_tool)
     app.router.add_get('/api/home/countdowns', get_countdowns)
     app.router.add_post('/api/home/countdowns', post_countdown)
@@ -220,12 +241,15 @@ s=s[:a]+"""    # WMO 天气代码 -> 页面认的和风图标代码（只用来�
         slot.pop('fail_at', None)
 
 """+s[b:]
-s=s.replace("                if tz == home_tz:\n                    home_job = _spawn_bg(weather.get_detail_with_seq(sess))\n                    continue\n","",1)
-s=s.replace("                if tz == home_tz:\n                    if home_job","                if False:\n                    if home_job",1)
+def must(s, a, b):
+    assert s.count(a) == 1, '上游这里变了，脚本要跟着改：' + a[:60]
+    return s.replace(a, b, 1)
+s=must(s, "                if tz == home_tz:\n                    home_job = _spawn_bg(weather.get_detail_with_seq(sess))\n                    continue\n","")
+s=must(s, "                if tz == home_tz:\n                    if home_job","                if False:\n                    if home_job")
 open(sys.argv[1],'w').write(s)
 
 # 和上游环境绑定的几处
 t=open(sys.argv[1]).read()
-t=t.replace("return (inbox.path == Path('/var/lib/thinksmart-home/messages.json')) or bool(os.environ.get('HOME_CLIENT_URL'))",
-            "return os.environ.get('TOOLBOX_LIVE_ALARMS', '1') == '1'   # 吃药提醒建成客户端的闹钟（测试时关掉）",1)
+t=must(t, "return (inbox.path == Path('/var/lib/thinksmart-home/messages.json')) or (CLIENT_API != 'http://127.0.0.1:8090') or bool(os.environ.get('HOME_CLIENT_URL'))",
+            "return os.environ.get('TOOLBOX_LIVE_ALARMS', '1') == '1'   # 吃药提醒建成客户端的闹钟（测试时关掉）")
 open(sys.argv[1],'w').write(t)

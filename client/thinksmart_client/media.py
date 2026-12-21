@@ -59,7 +59,7 @@ def set_stations(items):
     return True
 
 
-SOUNDS = {'rain': '雨声', 'ocean': '海浪', 'fan': '风扇', 'white': '白噪音', 'birds': '鸟叫'}
+SOUNDS = {'rain': '雨声', 'ocean': '海浪', 'fan': '风扇', 'white': '白噪音', 'pink': '粉红噪音', 'brown': '褐噪音', 'birds': '鸟叫'}
 ALIASES = {'中国之声': 'zgzs', '经济之声': 'jjzs', '东方广播': 'dfgb', '上海东方广播': 'dfgb', '第一财经': 'dycj',
            '第一财经广播': 'dycj', '江苏交通': 'jsjt', '江苏交通广播': 'jsjt', '北京新闻': 'bjxw', '北京新闻广播': 'bjxw'}
 
@@ -86,7 +86,9 @@ def find_sound(name):
     for key, label in SOUNDS.items():
         if name and (name in label or label in name):
             return key
-    return {'下雨': 'rain', '大海': 'ocean', '电扇': 'fan', '白噪声': 'white', '鸟鸣': 'birds', '鸟声': 'birds'}.get(name)
+    return {'下雨': 'rain', '大海': 'ocean', '电扇': 'fan', '白噪声': 'white', '鸟鸣': 'birds', '鸟声': 'birds',
+            '粉红噪声': 'pink', '粉噪音': 'pink', '粉色噪音': 'pink', '褐噪声': 'brown', '褐色噪音': 'brown', '棕色噪音': 'brown',
+            '布朗噪音': 'brown', '红噪音': 'brown'}.get(name)
 
 
 LOOP = 2 ** 20       # samples (~22 s): noise made by FFT is periodic, so the buffer loops seamlessly
@@ -99,6 +101,11 @@ def _shaped(kind, rng):
     f[0] = f[1]
     if kind == 'white':
         shape, rms = np.ones_like(f), 0.035
+    # 粉红、褐噪音（斜率、两头的柔化和三者的响度比例照 fubin0478/thinksmart-view v1.2.5）：
+    elif kind == 'pink':      # -3 dB/倍频程（幅度 ∝ f^-0.5），比白噪音柔和
+        shape, rms = f ** -0.5 / (1 + (28 / f) ** 2) / (1 + (f / 15000) ** 2), 0.044
+    elif kind == 'brown':     # -6 dB/倍频程（幅度 ∝ f^-1），低沉，像远处的瀑布；24 Hz 以下收掉
+        shape, rms = f ** -1.0 / (1 + (24 / f) ** 2), 0.077
     elif kind == 'rain':      # hiss: pink, lifted above ~800 Hz
         shape, rms = (1 / np.sqrt(f)) * (1 + (f / 800) ** 1.5) / (1 + (f / 6000) ** 2), 0.05
     elif kind == 'ocean':     # rumble: brown, rolled off above 1 kHz
@@ -380,6 +387,14 @@ class Player:
         if left is not None and left <= 0:
             self._set_ends(None)             # 定时已经过了：接着放就不再定时
         self._start_track(self._offset)
+        return self.now
+
+    async def music_seek(self, delta):
+        """快进、快退几秒（遥控器的左右键）：只动正在放的歌和视频，暂停着、放电台时返回 None。"""
+        if not self.music_playing() or self.now.get('paused'):
+            return None
+        at, total = max(0.0, self.position() + delta), self.now.get('duration') or 0
+        await self._restart(min(at, max(0, total - 1)) if total else at)
         return self.now
 
     async def music_mode(self, mode):

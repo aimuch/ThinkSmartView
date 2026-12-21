@@ -301,6 +301,18 @@ def make_app(client: Client):
         ok = await client.bluetooth(**args)
         return web.json_response({'ok': bool(ok), **({} if ok else {'error': '蓝牙没有响应'})})
 
+    async def remote_mic(request):
+        """遥控器无线麦（remote_mic.py）：GET 看现在的样子；POST {action, on, id, profile}。"""
+        if request.method == 'GET':
+            return web.json_response(client.remote_mic.view())
+        body = await request.json()
+        try:
+            view = await client.remote_mic.control(str(body.get('action') or ''), on=body.get('on'), id=body.get('id'),
+                                                   profile_=body.get('profile') if isinstance(body.get('profile'), dict) else None)
+        except ValueError as e:
+            return web.json_response({'ok': False, 'error': str(e)})
+        return web.json_response({'ok': True, 'remote': view})
+
     # ---- Mijia (thinksmart_client/mijia) ----
 
     async def mijia_view(_request):
@@ -602,6 +614,8 @@ def make_app(client: Client):
     app.router.add_post('/api/reports/play', action(client.play_reports))
     app.router.add_post('/api/history/clear', clear_history)
     app.router.add_post('/api/bluetooth', bluetooth)
+    app.router.add_get('/api/remote-mic', remote_mic)
+    app.router.add_post('/api/remote-mic', remote_mic)
     app.router.add_get('/api/mijia', mijia_view)
     app.router.add_post('/api/mijia/favorite', mijia_favorite)
     app.router.add_post('/api/mijia/login/start', mijia_login)
@@ -890,7 +904,8 @@ def make_app(client: Client):
 
     async def airplay_post(request):
         """AirPlay（设计画布第 49 块）：{"install": true} 装 shairport-sync；{"enabled"}、{"name"}；{"control": pause|resume|playpause|next|prev}
-        遥控手机。装要一两分钟：先回、装完发 airplay 事件。"""
+        遥控手机；屏幕镜像：{"mirror_install": true} 装它要的软件包、{"mirror": bool} 开关、{"mirror_stop": true} 停止投屏。
+        装要一两分钟：先回、装完发 airplay 事件。"""
         body = await request.json()
         if body.get('install'):
             async def install():
@@ -900,12 +915,24 @@ def make_app(client: Client):
                     pass                      # the error is in the view the page gets
             bg.spawn(install(), name='airplay-install')
             return web.json_response({'ok': True, 'airplay': {**client.airplay.view(), 'installing': True}})
+        if body.get('mirror_install'):            # 屏幕镜像要的软件包（约 300 MB）：先回，装完发 airplay 事件
+            async def mirror_install():
+                try:
+                    await client.airplay_set(mirror_install=True)
+                except ValueError:
+                    pass
+            bg.spawn(mirror_install(), name='mirror-install')
+            view = client.airplay.view()
+            return web.json_response({'ok': True, 'airplay': {**view, 'mirror': {**view['mirror'], 'installing': True}}})
+        if body.get('mirror_stop'):               # 「停止投屏」：手机那边断开
+            return web.json_response({'ok': client.airplay.mirror.end_session(), 'airplay': client.airplay.view()})
         if body.get('control') in ('pause', 'resume', 'playpause', 'next', 'prev'):   # 在设备上遥控手机（上游 issue #4）
             ok = await client.airplay.control(body['control'])
             return web.json_response({'ok': ok, 'airplay': client.airplay.view(), **({} if ok else {'error': '手机没响应'})})
         try:
             view = await client.airplay_set(enabled=body.get('enabled') if isinstance(body.get('enabled'), bool) else None,
-                                            name=body.get('name') if isinstance(body.get('name'), str) else None)
+                                            name=body.get('name') if isinstance(body.get('name'), str) else None,
+                                            mirror=body.get('mirror') if isinstance(body.get('mirror'), bool) else None)
         except ValueError as e:
             return web.json_response({'ok': False, 'error': str(e)})
         return web.json_response({'ok': True, 'airplay': view})

@@ -4,6 +4,9 @@ O=sys.argv[1]
 os.makedirs(O, exist_ok=True)
 h=open(U+'/index.html').read().split('\n')
 def L(a,b): return '\n'.join(h[a-1:b])
+def must(t, a, b):
+    assert t.count(a) == 1, '上游这里变了，脚本要跟着改：' + a[:60]
+    return t.replace(a, b, 1)
 js=[]
 js.append("""'use strict';
 /* 工具箱（科学计算、英语词典、课程表、汇率换算、世界时钟）。页面和代码来自 fubin0478/thinksmart-view（GPL-3.0，
@@ -13,15 +16,15 @@ const $ = id => document.getElementById(id);
 const visible = true;
 const pluginOn = () => true;
 const tpOpen = () => false;   // 上游的专注页：这里没有
-const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock', 'meds', 'cd'];
+const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock', 'tide', 'meds', 'cd'];
 let sunTimes = null;   // 世界时钟「本地」那张用；这里没有主页的日出日落，按城市自己算
 const etagCache = new Map();
 function post(msg) { try { parent.postMessage(Object.assign({ tools: true }, msg), '*'); } catch (e) {} }
 """)
-for a,b in ((2554,2559),(2592,2592),(2602,2625),(3633,3633),(2921,2945)):
+for a,b in ((3111,3116),(3158,3158),(3168,3191),(4302,4302),(3500,3524),(4006,4022)):   # 4006：顶栏滚到当前页签（v1.2.2）
     js.append(L(a,b))
-js.append(L(3515,3522))
-js.append(L(3523,3555).replace(
+js.append(L(4175,4182))
+js.append(must(L(4183,4218),
   "    if (typeof window.renderStudyTools === 'function') window.renderStudyTools(t);",
   "    if (typeof window.renderStudyTools === 'function') window.renderStudyTools(t);\n"
   "    if (t === 'meds' && window.renderMeds) window.renderMeds(); else if (window.stopMeds) window.stopMeds();   // 吃药提醒（meds.js）"))
@@ -39,9 +42,9 @@ function closeToolPage() {
   calcState.portTapeOpen = false;
   post({ cmd: 'close' });
 }""")
-js.append(L(4280,4310))
-js.append(L(5531,6245))
-js.append(L(5524,5530))
+js.append(L(5051,5081))
+js.append(L(6338,7052))
+js.append(L(6305,6337))
 js.append("""
 // 在这里点着也算有人在用：告诉外层（不然待机页会在用着的时候盖上来），最多 2 秒一次
 let lastTouchPost = 0;
@@ -65,13 +68,13 @@ window.addEventListener('message', e => {
 boot="""<script>
 openToolPage(new URLSearchParams(location.search).get('tab') || lastToolTab());
 </script>"""
-style='\n'.join(h[8:2167]).replace('<link rel="stylesheet" href="/study_tools.css">', '<link rel="stylesheet" href="study_tools.css">')
-dom=(L(2170,2181) + '\n' + L(2439,2490))   # 天气图标的渐变（WI 里的 url(#wg-…)）+ 工具页
+style='\n'.join(h[8:2191]).replace('<link rel="stylesheet" href="/study_tools.css">', '<link rel="stylesheet" href="study_tools.css">')
+dom=(L(2597,2609) + '\n' + L(2992,3045))   # 天气图标的渐变（WI 里的 url(#wg-…)）+ 工具页
 # 我们加的一页：吃药提醒（meds.js，后端是上游的 /api/home/checkins）
-dom=dom.replace('<button class="tp-md" data-tl="worldclock" role="tab" aria-selected="false" type="button">世界时钟</button>',
-  '<button class="tp-md" data-tl="worldclock" role="tab" aria-selected="false" type="button">世界时钟</button>\n        <button class="tp-md" data-tl="meds" role="tab" aria-selected="false" type="button">吃药提醒</button>',1)
-dom=dom.replace('<div class="tl-pane" id="tlWcPane" aria-label="全球多时区世界时钟"></div>',
-  '<div class="tl-pane" id="tlWcPane" aria-label="全球多时区世界时钟"></div>\n      <div class="tl-pane md-pane" id="tlMedPane" aria-label="吃药提醒"></div>',1)
+dom=must(dom, '<button class="tp-md" data-tl="tide" role="tab" aria-selected="false" type="button">潮汐</button>',
+  '<button class="tp-md" data-tl="tide" role="tab" aria-selected="false" type="button">潮汐</button>\n        <button class="tp-md" data-tl="meds" role="tab" aria-selected="false" type="button">吃药提醒</button>')
+dom=must(dom, '<div class="tl-pane" id="tlTidePane" aria-label="全国沿海潮汐预报"></div>',
+  '<div class="tl-pane" id="tlTidePane" aria-label="全国沿海潮汐预报"></div>\n      <div class="tl-pane md-pane" id="tlMedPane" aria-label="吃药提醒"></div>')
 assert 'tlMedPane' in dom and 'data-tl="meds"' in dom
 page=f"""<!doctype html>
 <html lang="zh-CN" data-theme="dark">
@@ -102,6 +105,12 @@ html, body {{ margin: 0; height: 100%; overflow: hidden; }}
 open(O+'/index.html','w').write(page)
 for f in ('study_tools.js','study_tools.css','study_data.json'):
     shutil.copy(U+'/'+f, O+'/'+f)
+# 潮汐：这里的工具箱没地方填和风天气的 Key，提示里不说「配置和风天气后…」（两处）
+t = open(O + '/study_tools.js').read()
+old = "'离线天文推算仅供参考；配置和风天气后将自动切换为站点实测潮汐与沿海气象'"
+assert t.count(old) == 2, '上游潮汐的提示变了'
+t = t.replace(old, "'按天文规律推算的潮时，仅供参考；各地海湾可能差几个小时'")
+open(O + '/study_tools.js', 'w').write(t)
 if os.path.isdir(O+'/ipa'): shutil.rmtree(O+'/ipa')
 shutil.copytree(U+'/ipa', O+'/ipa')
 

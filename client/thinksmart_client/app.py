@@ -57,7 +57,7 @@ from .listening import Listening, Phase as ListenPhase
 from .remote_control import RemoteControl
 from . import bg
 from . import backup, cn_workday, recurrence
-from . import airplay, alarms, appproxy, door, quiet, health, kiosk_shot, intercom, broadcast, bt, camera, hub_node, config, cook, perf, daily, focus, gentle, hub_album, kids, looks, study, usb, mcp, media, offline, photos, rotation, sleep, update, wake_verify, wake_words
+from . import airplay, alarms, appproxy, door, quiet, health, kiosk_shot, intercom, broadcast, bt, camera, hub_node, config, cook, perf, daily, focus, gentle, hub_album, kids, looks, study, usb, mcp, media, offline, photos, remote_mic, rotation, sleep, update, wake_verify, wake_words
 from . import __version__
 from .mijia import MijiaService
 from .audio import OUT_RATE, Audio, load_wav
@@ -422,10 +422,12 @@ class Client:
         self.study = study.Study(cfg.get('study'), STUDY_LOG)                # 学习陪伴（设计画布第 48 块）
         self.study.restore(cfg.get('study_on'), time.time())   # 开着时重启（升级、音频看门狗）照样开着
         self.bt = bt.Bluetooth(self.audio.background, self.events.publish, cfg.get('bluetooth') is not False)
+        self.remote_mic = self.bt.remote = remote_mic.RemoteMic(self, config.PATH.with_name('remote-mic.json'))   # 遥控器当麦克风
         # 当智能中枢的蓝牙节点（设计画布第 73 块）：开关在「接入的服务」里，连法和令牌问网关
         self.hub_node = hub_node.HubNode(self._hub_http, cfg['device_id'], __version__, self.events.publish, bool(cfg.get('hub_node')))
         self.airplay = airplay.AirPlay(self.audio.airplay, self.events.publish, cfg.get('airplay'))   # 设计画布第 49 块
         self.airplay.on_start = self._airplay_started
+        self.airplay.mirror.on_change = self._mirror_changed     # 屏幕镜像（UxPlay，mirror.py）
         # 机柜和智能中枢自己的网页放在「家居」里：设备本机的小代理（appproxy.py，设计画布第 62 块）
         self.appproxy = appproxy.AppProxy(cfg['hub_http'], cfg['device_id'])
         self.appproxy.client = self      # 讲题页的「语音读题」用这台的麦克风（appproxy 截下 /api/tutor/voice_record）
@@ -1240,7 +1242,7 @@ class Client:
             self.media.stream_url = lambda sid: f"{self.cfg['hub_http']}/kiosk/media/stream/{urllib.parse.quote(sid, safe='')}"
             self.media.music_info = self.music_info
             self.media.video_info = self._video_info
-            self.media.on_video = self.screen.video
+            self.media.on_video = lambda on: self._video_hold('media', on)
             self.media.on_progress = lambda rec: bg.spawn(self._report_progress(rec), name='media-progress')
         return self.media
 
@@ -1294,6 +1296,22 @@ class Client:
         """网页里的 <video> 报：pos（放到第几秒）、ended、error。"""
         if self.media:
             self.media.video_report(event, at, duration)
+
+    def _video_hold(self, who, on):
+        """本机放视频、手机投屏：有一个在放就亮屏并保持（device.Screen.video）。"""
+        held = self.__dict__.setdefault('_video_on', {})        # 谁要屏幕亮着：'media'（本机的视频）、'mirror'（投屏）
+        held[who] = bool(on)
+        self.screen.video(any(held.values()))
+
+    def _mirror_changed(self, active, audio):
+        """屏幕镜像开始 / 结束（mirror.py）：投屏时亮屏不熄；投屏或经它放声音时，本机的歌先停下让给手机。
+        学到要用 H.265 时把它存进设置，下次开机直接用。"""
+        self._video_hold('mirror', active)
+        if active or audio:
+            self._airplay_started()
+        if self.airplay.mirror.h265 != (self.cfg.get('airplay') or {}).get('mirror_h265', False):
+            config.save(airplay=self.airplay.saved())
+            self.cfg['airplay'] = self.airplay.saved()
 
     def _airplay_started(self):
         """手机开始往这台投歌（AirPlay）：本机正在放的歌先暂停让给它，不然两首一起响（上游 issue #4）。不自动接着放：
@@ -2530,6 +2548,9 @@ class Client:
         if ic is not None and ic.wants_mic:       # 视频通话：麦克风给对方，唤醒词停着
             ic.mic_feed(block)
             return
+        if self._remote_talking():                # 正用遥控器说：屏幕的麦克风不上传，也不听唤醒词
+            self.backlog = None
+            return
         rec = self.wake_rec
         if rec is not None:
             # saying a new wake word: it must not wake (it may well be the current one), and nothing
@@ -2570,7 +2591,7 @@ class Client:
     async def _sender(self):
         while True:
             packet = await self._send_q.get()
-            if self.uploading:
+            if self.uploading and not self._remote_talking():
                 await self.hub.send_audio(packet)
 
     # ---- state ----
@@ -2602,8 +2623,14 @@ class Client:
         self.events.publish('toast', {'kind': 'info', 'text': '麦克风已关，拨开机身侧面的开关就能说话'})
         return True
 
+    def _remote_talking(self):
+        rm = getattr(self, 'remote_mic', None)
+        return rm is not None and rm.capturing
+
     def _on_mic(self, on):
         log.info('mic switch: %s', 'on' if on else 'off')
+        if not on and self._remote_talking():
+            self.remote_mic.session.cancel()
         self.events.publish('toast', {'kind': 'info', 'text': '麦克风已打开' if on else '麦克风已关'})
         if not on and self.uploading:
             bg.spawn(self.stop_uploading())
@@ -2650,6 +2677,7 @@ class Client:
 
     def snapshot(self):
         return {'status': self.status(), 'models': self.models, 'alarms': self.alarm_view(), 'bluetooth': self.bt.view(),
+                'remote': self.remote_mic.view() if getattr(self, 'remote_mic', None) else None,
                 'hub_node': self.hub_node.view(), 'work': self.work_view(),
                 'mijia': self.mijia.view(), 'rotation': self.rotation.view(), 'wake_words': self.wake_view(),
                 'broadcast': self.broadcast_view(), 'photo': self.photo_view(), 'slides': self.slides_view(),
@@ -3015,7 +3043,7 @@ class Client:
         self.set_state('thinking')
 
     async def ptt_start(self):
-        if self.mic_off_toast():
+        if self._remote_talking() or self.mic_off_toast():
             return
         if not self.in_turn() and await self.kids_refuse():
             return
@@ -3037,7 +3065,9 @@ class Client:
         self.heard = False
         self.deadline = None
 
-    async def ptt_stop(self):
+    async def ptt_stop(self, remote=False):
+        if self._remote_talking() and not remote:
+            return                      # 页面上的按钮管不着遥控器正在说的这句
         self.ptt_held = False
         if self.uploading:
             ticket = self.listening.replace()
@@ -3707,12 +3737,16 @@ class Client:
         started = time.monotonic()
         try:
             # version: 网关后台按这个心跳显示设备 待机/对话中/离线 和客户端版本
+            live = await self._live_state()
             data = await self._hub_http('/kiosk/reports', {'device': self.cfg['device_id'], 'version': __version__,
                                                            'control': self.remote_control.capability,
-                                                           'quiet': self.sleeping or self.dnd_active(), 'play': play})
+                                                           'quiet': self.sleeping or self.dnd_active(), 'play': play,
+                                                           'live': live})
         except Exception:
             return None
         self.hub_seen = time.monotonic()
+        if data.get('live'):
+            await self._apply_live(data['live'])
         if data.get('control'):
             await self.remote_control.receive(data['control'], started)
         if data.get('screenshot'):   # 网关后台点了「截一张」（设计画布第 83 块）
@@ -3727,6 +3761,26 @@ class Client:
         if new:
             self._on_new_report()
         return data
+
+    async def _live_state(self):
+        """网关后台「设备」页的音量、亮度滑块显示的值（拖了就在回复的 live 里带回来）。取不到就是 None：不能让心跳断掉。"""
+        try:
+            if self.volume is None:
+                await self.device_volume()
+            return {'volume': self.volume, 'brightness': self.brightness()['level'], 'dark': bool(getattr(self, 'dark', False))}
+        except Exception:
+            log.exception('live state')
+            return None
+
+    async def _apply_live(self, live):
+        """网关后台拖了音量或亮度（想法来自 fubin0478/thinksmart-view 后台的即时滑块）：和设置页的滑块一样设，屏幕熄着也不点亮。"""
+        try:
+            if isinstance(live.get('volume'), int):
+                await self.set_volume(live['volume'], 'admin')
+            if isinstance(live.get('brightness'), int):
+                await self.set_brightness(level=live['brightness'])
+        except Exception:
+            log.exception('admin volume/brightness')
 
     def _on_new_report(self):
         if self.dnd_active():
@@ -3756,8 +3810,9 @@ class Client:
                 self._apply_sleep()
                 log.info('sleep hours %s', 'begin' if self.sleeping else 'end')
                 self.set_state(self.state)
-            await self.poll_reports()
-            await asyncio.sleep(REPORT_POLL)
+            data = await self.poll_reports()
+            # fast：网关后台正开着这台的音量、亮度滑块，这一分钟每秒查一次，拖完一秒内生效
+            await asyncio.sleep(1 if data and data.get('fast') else REPORT_POLL)
 
     # ---- volume: the device's (keys, voice, the page) and the alarms' own ----
 
@@ -4046,12 +4101,16 @@ class Client:
         except Exception:
             return {'ok': False, 'url': None, 'reason': '连不上小麦网关'}
 
-    async def airplay_set(self, install=False, enabled=None, name=None):
-        """设置 › 网络 › AirPlay（设计画布第 49 块）：安装、开关、名字。"""
+    async def airplay_set(self, install=False, enabled=None, name=None, mirror=None, mirror_install=False):
+        """设置 › 网络 › AirPlay（设计画布第 49 块）：安装、开关、名字；屏幕镜像的安装和开关。"""
         if install:
             await self.airplay.install()
-        view = await self.airplay.set(enabled, name)
+        if mirror_install:
+            await self.airplay.mirror.install()
+            mirror = True if mirror is None else mirror
+        view = await self.airplay.set(enabled, name, mirror)
         config.save(airplay=self.airplay.saved())
+        self.cfg['airplay'] = self.airplay.saved()
         return view
 
     async def set_hub_node(self, on):

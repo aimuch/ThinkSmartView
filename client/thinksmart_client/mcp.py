@@ -335,9 +335,15 @@ DAILY_TOOLS = [
                         'required': ['op']},
     },
     {
+        'name': 'self.airplay.stop_mirror',
+        'description': '手机正往这台设备投屏（AirPlay 屏幕镜像）时，用户说「停止投屏」「不投了」「关掉投屏」：断开投屏，回到原来的页面。'
+                       '没在投屏时如实说。调用后只说一句「好，停了」。',
+        'inputSchema': {'type': 'object', 'properties': {}},
+    },
+    {
         'name': 'self.media.play',
         'description': '在设备上放网络电台或助眠声（说话时自动变小，闹钟响时静音）。电台：比如中国之声、经济之声、东方广播（上海）、'
-                       '第一财经广播，还有家里在网关后台加的台，kind="radio", name=用户说的台名（不认识会返回能放的有哪些）。助眠声：雨声、海浪、风扇、白噪音，'
+                       '第一财经广播，还有家里在网关后台加的台，kind="radio", name=用户说的台名（不认识会返回能放的有哪些）。助眠声：雨声、海浪、风扇、白噪音、粉红噪音、褐噪音、鸟叫，'
                        'kind="sound", name=声音名, minutes=多久后停（默认 30，0 表示一直放）。「停」「别放了」用 action="stop"。'
                        '调用后只说一句「好，开始放…」。没有的电台如实说有哪些。',
         'inputSchema': {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['play', 'stop']},
@@ -367,7 +373,7 @@ FOCUS_TOOLS = [   # 专注计时（focus.py，设计画布第 47 块）
         'name': 'self.focus.control',
         'description': '专注计时（番茄钟）：「开始专注」「专注 45 分钟」action="start", minutes=分钟数（默认 25）；'
                        '「休息一下」action="break"（5 分钟）；「暂停专注」「继续」action="pause"/"resume"；「结束专注」action="stop"；'
-                       '「专注的时候放雨声和鸟叫」sounds=["rain","birds"]（可选 rain 雨声、birds 鸟叫、ocean 海浪、fan 风扇、white 白噪音，'
+                       '「专注的时候放雨声和鸟叫」sounds=["rain","birds"]（可选 rain 雨声、birds 鸟叫、ocean 海浪、fan 风扇、white 白噪音、pink 粉红噪音、brown 褐噪音，'
                        '最多两种，空列表表示不放）；「今天专注了多久」action="status"。调用后只说一句短的确认。',
         'inputSchema': {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['start', 'break', 'pause', 'resume', 'stop', 'status']},
@@ -377,7 +383,7 @@ FOCUS_TOOLS = [   # 专注计时（focus.py，设计画布第 47 块）
 ]
 PAGES = ('home', 'work', 'work.rack', 'work.desk', 'work.repo', 'work.hub', 'weather', 'focus', 'study', 'smart', 'settings',
          'settings.screen', 'settings.looks', 'settings.net', 'settings.system', 'settings.alarms', 'settings.family',
-         'settings.voice', 'album', 'tools', 'tools.calc', 'tools.dict', 'tools.sched', 'tools.fx', 'tools.worldclock', 'tools.meds', 'tools.cd', 'tutor',
+         'settings.voice', 'album', 'tools', 'tools.calc', 'tools.dict', 'tools.sched', 'tools.fx', 'tools.worldclock', 'tools.tide', 'tools.meds', 'tools.cd', 'tutor',
          'close')   # 和网关 core/agent/commands.py 的 PAGES 一致
 PAGE_TOOLS = [   # 打开设备上的页面（设计画布第 53 块）
     {
@@ -394,7 +400,7 @@ PAGE_TOOLS = [   # 打开设备上的页面（设计画布第 53 块）
                        'settings.system（系统）/ settings.alarms（闹钟和作息）/ settings.family（家人）/ settings.voice（语音）；'
                        '「放相册」「看相册」「放家庭相册」「看看照片」album（说完进待机页轮播家庭相册）；'
                        '「工具箱」tools；「计算器」tools.calc；「英语词典」「查单词」tools.dict；「课程表」tools.sched；「汇率换算」tools.fx；'
-                       '「世界时钟」「各地时间」tools.worldclock；「吃药提醒」tools.meds；「倒数日」「纪念日」tools.cd；「AI 讲题」「讲题」「听写」「错题本」tutor；'
+                       '「世界时钟」「各地时间」tools.worldclock；「潮汐」「涨潮」「赶海」tools.tide；「吃药提醒」tools.meds；「倒数日」「纪念日」tools.cd；「AI 讲题」「讲题」「听写」「错题本」tutor；'
                        '「回首页」home；「关掉」「退出这个页面」close。打开后只说一句「好的」。',
         'inputSchema': {'type': 'object', 'properties': {'page': {'type': 'string', 'enum': list(PAGES)}}, 'required': ['page']},
     },
@@ -766,6 +772,12 @@ async def handle(payload, client=None):
                     text = _dumps(await _daily(client, name, args))
                 except ValueError as e:
                     text = _dumps({'success': False, 'reason': str(e)})
+            elif name == 'self.airplay.stop_mirror' and client:
+                m = client.airplay and client.airplay.mirror
+                if m and m.active and m.end_session():
+                    text = _dumps({'action': 'RESPONSE', 'response': '好，停了。'})
+                else:
+                    text = _dumps({'success': False, 'reason': '现在没有在投屏'})
             elif name == 'self.music.play' and client:
                 try:
                     minutes = args.get('minutes')

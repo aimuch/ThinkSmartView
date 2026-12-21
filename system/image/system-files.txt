@@ -39,6 +39,7 @@ net/thinksmart_tz.py                    /usr/local/bin/thinksmart_tz.py         
 kiosk/thinksmart-kiosk.py           /usr/local/bin/thinksmart-kiosk.py              755 root kiosk
 kiosk/thinksmart-kiosk-session      /usr/local/bin/thinksmart-kiosk-session         755 root kiosk
 kiosk/thinksmart-kiosk-app          /usr/local/bin/thinksmart-kiosk-app             755 root kiosk
+kiosk/libweston_frametime.so       /usr/local/lib/libweston_frametime.so           644 root kiosk
 kiosk/kiosk-mode                    /usr/local/bin/kiosk-mode                       755 root none
 kiosk/welcome.html                  /usr/local/share/thinksmart-kiosk/welcome.html  644 root kiosk
 kiosk/keyboard.js                   /usr/local/share/thinksmart-kiosk/keyboard.js   644 root kiosk
@@ -85,6 +86,7 @@ usb/99-thinksmart-usb-storage.rules /etc/udev/rules.d/99-thinksmart-usb-storage.
 
 # AirPlay (design board 49): installs shairport-sync on demand (the client runs it with sudo -n)
 airplay/thinksmart-airplay-install  /usr/local/sbin/thinksmart-airplay-install      755 root none
+airplay/uxplay                      /usr/local/bin/uxplay                           755 root none
 zram/thinksmart-zram.service        /etc/systemd/system/thinksmart-zram.service     644 root boot
 zram/99-zram.conf                   /etc/sysctl.d/99-zram.conf                      644 root boot
 kiosk/timesyncd-cn.conf             /etc/systemd/timesyncd.conf.d/thinksmart.conf   644 root system:systemd-timesyncd.service

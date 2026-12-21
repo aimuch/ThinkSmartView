@@ -62,6 +62,7 @@ class Bluetooth:
         self.capture = None           # (address, source, process, task) while recording a phone
         self.direct = False           # a phone streams but there is no source: old system layer
         self._streaming_since = None
+        self.remote = None            # 遥控器无线麦（remote_mic.RemoteMic），和手机共用一个蓝牙助手进程
 
     # ---- what the page shows ----
 
@@ -98,6 +99,8 @@ class Bluetooth:
                 return
             # the switch decides, also after a restart of the client, the helper or bluetoothd's AutoEnable
             await self._send({'cmd': 'power', 'on': self.enabled})
+            if self.remote and self.remote.enabled:
+                await self.remote.configure()
             err = asyncio.create_task(self._log_stderr(self.proc))
             async for line in self.proc.stdout:
                 try:
@@ -106,12 +109,19 @@ class Bluetooth:
                     continue
                 if 'state' in msg:
                     self._on_state(msg['state'])
+                elif self.remote and isinstance(msg.get('remote'), dict):
+                    try:
+                        self.remote.receive(msg['remote'])
+                    except Exception:
+                        log.exception('remote: event rejected')
                 elif 'error' in msg:
                     log.warning('bluetooth: %s', msg['error'])
             await self.proc.wait()
             await err
             log.warning('bluetooth: helper exited (%s), restarting in %d s', self.proc.returncode, RESTART_AFTER)
             self.proc = None
+            if self.remote:
+                self.remote.offline()
             self.state = dict(self.state, available=False)
             self._changed()
             await asyncio.sleep(RESTART_AFTER)

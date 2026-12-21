@@ -13,10 +13,12 @@ What it does:
 - the window itself: discoverable + pairable, closed by us when it runs out or a phone paired;
 - the on/off switch (adapter Powered), forgetting and disconnecting a phone, pausing the phones
   (AVRCP) when an alarm rings;
+- the voice remote (remote_ble.py, only while 「遥控器无线麦」 is on): it pairs on its own, is not in the phones;
 - the state: adapter, phones (paired or connected), which one streams and its track.
 
 Commands: {"cmd": "power", "on": bool}, {"cmd": "window", "seconds": n} (0 closes it),
-{"cmd": "remove", "address": "..."}, {"cmd": "disconnect", "address": "..."}, {"cmd": "pause"}.
+{"cmd": "remove", "address": "..."}, {"cmd": "disconnect", "address": "..."}, {"cmd": "pause"},
+{"cmd": "remote", "action": "configure" | "scan" | "pair" | ..., "epoch": n} (answers {"remote": {"event": ..., "epoch": n}}).
 State: {"available": bool, "powered": bool, "window": seconds left or 0, "name": str,
 "devices": [{"address", "name", "paired", "connected", "streaming", "title", "artist"}]}.
 Errors: {"error": "..."}.
@@ -41,6 +43,7 @@ TRANSPORT = 'org.bluez.MediaTransport1'
 PLAYER = 'org.bluez.MediaPlayer1'
 PROPS = 'org.freedesktop.DBus.Properties'
 A2DP_SOURCE = '0000110a-0000-1000-8000-00805f9b34fb'   # the phone's side of the music stream
+ATVV = 'ab5e0001-5a21-4f05-bc7d-af01f617b664'           # the voice service of a remote (remote_ble.py)
 AUDIO_AFTER = 3       # seconds after a phone connects: no music channel yet, open it from our side
 
 
@@ -61,6 +64,9 @@ class Agent(dbus.service.Object):
         self.helper = helper
 
     def _allow(self, device):
+        remote = self.helper.remote
+        if remote and remote.pairing == device and remote.pair_until > time.monotonic():
+            return   # the remote the user picked in the settings
         if not self.helper.window_open():
             raise Rejected('not pairable now')
 
@@ -117,6 +123,9 @@ class Helper:
         self.window_timer = None
         self.pending = None           # GLib source id of the coalesced state report
         self.last = None
+        self.desired_power = None     # the switch as last sent (the remote reconnects only while it is on)
+        self.remote = None            # remote_ble.RemoteLink while the voice remote is on
+        self.remote_epoch = None
         self.agent = Agent(self.bus, self)
         self.registered = False
 
@@ -214,8 +223,45 @@ class Helper:
 
     # ---- commands ----
 
+    def remote_command(self, msg):
+        """遥控器无线麦的命令；epoch 是客户端每次重新配置加一的编号，旧的回音它不认。"""
+        epoch = msg.get('epoch')
+
+        def emit(event, **values):
+            out({'remote': dict(event=event, epoch=epoch, **values)})
+
+        try:
+            if msg.get('action') == 'configure':
+                self.remote_epoch = epoch
+                if self.remote:
+                    path = self.remote.path
+                    self.remote.close()
+                    self.remote = None
+                    if path and not msg.get('enabled'):
+                        # 关了以后别让它的按键跑去控制屏幕上的页面
+                        try:
+                            dbus.Interface(self.bus.get_object(BUS, path), DEVICE).Disconnect(timeout=3)
+                        except dbus.DBusException:
+                            pass
+                if msg.get('enabled'):
+                    if not self.adapter:
+                        self.setup()
+                    from remote_ble import RemoteLink
+                    self.remote = RemoteLink(self, emit, msg.get('address', ''), msg.get('model', ''))
+            elif self.remote and epoch == self.remote_epoch:
+                self.remote.command(msg)
+        except (dbus.DBusException, OSError, ImportError, TypeError, ValueError, KeyError) as e:
+            if type(e) is not ValueError:
+                print(f'remote {msg.get("action")}: {e!r}', file=sys.stderr, flush=True)
+            emit('error', error=str(e) if type(e) is ValueError else '蓝牙操作失败，检查一下连接再试')
+
     def command(self, msg):
         cmd = msg.get('cmd')
+        if cmd == 'remote':
+            self.remote_command(msg)
+            return
+        if cmd == 'power':
+            self.desired_power = bool(msg.get('on'))
         try:
             if not self.adapter:
                 self.setup()
@@ -227,6 +273,8 @@ class Helper:
                 self.set_prop(self.adapter, ADAPTER, 'Powered', dbus.Boolean(bool(msg.get('on'))))
             elif cmd == 'window':
                 if msg.get('seconds'):
+                    if self.remote and (self.remote.scan_until or self.remote.pairing):
+                        raise RuntimeError('finish pairing the remote first')
                     self.open_window(msg['seconds'])
                 else:
                     self.close_window()
@@ -275,6 +323,8 @@ class Helper:
             d = ifaces.get(DEVICE)
             if not d or not (d.get('Paired') or d.get('Connected')):
                 continue
+            if ATVV in d.get('UUIDs', ()) or (self.remote and path in (self.remote.pairing, self.remote.path)):
+                continue   # a voice remote is not a phone
             track = players.get(str(path), {}).get('Track', {})
             devices.append({'address': str(d.get('Address')), 'name': str(d.get('Alias') or d.get('Name') or d.get('Address')),
                             'paired': bool(d.get('Paired')), 'connected': bool(d.get('Connected')),
@@ -303,6 +353,14 @@ class Helper:
         return False
 
     def _changed(self, iface, changed, _invalidated, path=None):
+        if self.remote:
+            try:
+                self.remote.changed(path, iface, changed)
+            except (dbus.DBusException, OSError, ValueError, ImportError):
+                self.remote.error = '遥控器连接异常，正在重试'
+                self.remote.detach()
+            if path == self.remote.pairing:
+                return
         if iface == DEVICE and changed.get('Paired') and path:
             # a phone just paired in the window: trust it (reconnects later) and close the window
             self.trust(path)
@@ -328,8 +386,15 @@ class Helper:
             GLib.idle_add(lambda: self.setup() and False)
         self.report()
 
+    def _removed(self, path, _ifaces):
+        if self.remote and (path == self.remote.path or path in self.remote.subscribed):
+            self.remote.detach()
+        self.report()
+
     def _owner(self, _name, _old, new):
         # bluetoothd restarted: our agent registration went with it
+        if self.remote:
+            self.remote.offline()
         if new:
             self.registered = False
             self.adapter = None
@@ -341,7 +406,7 @@ class Helper:
                                      bus_name=BUS, path_keyword='path')
         self.bus.add_signal_receiver(self._added, signal_name='InterfacesAdded',
                                      dbus_interface='org.freedesktop.DBus.ObjectManager', bus_name=BUS)
-        self.bus.add_signal_receiver(lambda *_a: self.report(), signal_name='InterfacesRemoved',
+        self.bus.add_signal_receiver(self._removed, signal_name='InterfacesRemoved',
                                      dbus_interface='org.freedesktop.DBus.ObjectManager', bus_name=BUS)
         self.bus.add_signal_receiver(self._owner, signal_name='NameOwnerChanged', dbus_interface='org.freedesktop.DBus',
                                      arg0=BUS)
