@@ -5,6 +5,7 @@ import time
 import httpx
 import openai
 from config.logger import setup_logging
+from core.utils.chat_params import prepare_chat
 from core.utils.util import check_model_key
 from core.providers.llm.base import LLMProviderBase
 from core import billing
@@ -124,6 +125,7 @@ class LLMProvider(LLMProviderBase):
     def _create(self, request_params):
         """[xiaozhi-hub] 流式请求，带上 stream_options.include_usage 让最后一块带用量（费用统计）。
         接口不认这个参数时去掉重试一次，并记住这个地址。"""
+        request_params = prepare_chat(request_params)   # gpt-5、gpt-6、o 系列的参数写法不一样
         if self.base_url not in _NO_STREAM_USAGE:
             try:
                 return self.client.chat.completions.create(**request_params, stream_options={"include_usage": True})

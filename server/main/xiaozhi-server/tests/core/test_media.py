@@ -177,6 +177,15 @@ def test_score():
     assert music.split_query("两只老虎这首歌") == ("两只老虎", "")
 
 
+def test_score_traditional_titles():
+    """繁体歌名、歌手也对得上（对照表来自上游 fubin0478/thinksmart-view 的 thinksmart_subsonic）。"""
+    assert music.score("我的歌声", "我的歌聲") == 1.0
+    assert music.score("邓丽君", "鄧麗君") == 1.0
+    assert music.score("麦兜", "麥兜") == 1.0
+    assert music._cjk_variant("邓丽君") == "鄧麗君" and music._cjk_variant("鄧麗君") == "邓丽君"
+    assert music._cjk_variant("晴天") == ""                 # 简繁一样：不用再搜
+
+
 async def test_find_song_fuzzy_artist_album(nas):
     configure(nas)
     r = await music.find("两只老虎")

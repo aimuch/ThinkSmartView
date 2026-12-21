@@ -20,6 +20,7 @@ import time
 from collections import deque
 
 from config.config_loader import get_project_dir
+from core.agent import spoken_queries
 from core.utils.atomic_file import write_json
 
 # ---------------------------------------------------------------- 文字整理
@@ -206,13 +207,13 @@ CATEGORIES = [
     ("datetime", "日期时间", "今天几号 · 星期几 · 农历几号 · 现在几点", "（直接报日期、时间）"),
     ("timer", "倒计时", "倒计时{时长} · {时长}后提醒我 · {时长}后提醒我{文字}", "好的，{时长}后提醒你"),
     ("alarm", "闹钟", "{日期}{时段}{时间}叫我 · 定个{时间}的闹钟 · {时间}提醒我{文字}", "好的，{when}叫你"),
-    ("cancel", "取消、查询", "取消所有闹钟 · 取消倒计时 · 我有哪些闹钟 · 还剩多久", "（按结果说）"),
+    ("cancel", "取消、查询", "取消所有闹钟 · 取消倒计时 · 我有哪些闹钟 · 闹钟什么时候响 · 明天有闹钟吗 · 还剩多久", "（按结果说）"),
     ("volume", "音量、静音", "大点声 · 小点声 · 音量调到{数字} · 最大声 · 静音 · 取消静音", "音量 {音量}"),
     ("screen", "亮度、睡眠", "屏幕亮一点 · 调暗 · 亮度调到{数字} · 开启睡眠模式 · 关闭睡眠模式", "好的"),
     ("media", "播放、学习陪伴", "停止播放 · 别放了 · 打开学习陪伴 · 关掉学习陪伴", "好的"),
     ("music", "放歌、放视频", "放儿歌 · 放英语第3课 · 接着放英语 · 看红烧肉的视频 · 放{歌名} · 下一首 · 下一集 · 暂停 · 继续 · 单曲循环", "（按结果说）"),
-    ("weather", "天气、设备状态", "今天天气怎么样 · 明天会下雨吗 · 外面冷不冷 · 设备温度多少", "（按查到的说）"),
-    ("tools", "工具箱", "打开工具箱 · 世界时钟 · 计算器 · 英语词典 · 课程表 · 汇率换算 · 吃药提醒 · 倒数日", "好的"),
+    ("weather", "天气、设备状态", "今天天气怎么样 · 明天会下雨吗 · 今天最高多少度 · 湿度多少 · 空气质量怎么样 · 今天几点日落 · 设备温度多少", "（按查到的说）"),
+    ("tools", "工具箱", "打开工具箱 · 世界时钟 · 计算器 · 英语词典 · 课程表 · 汇率换算 · 吃药提醒 · 倒数日 · 潮汐", "好的"),
 ]
 CATEGORY_IDS = [c[0] for c in CATEGORIES]
 
@@ -223,12 +224,12 @@ PAGES = [  # 设备「打开页面」能去的地方（和客户端 PAGES 一致
     ("settings.net", "设置 · 网络"), ("settings.system", "设置 · 系统"), ("settings.alarms", "设置 · 闹钟和作息"),
     ("settings.family", "设置 · 家人"), ("settings.voice", "设置 · 语音"), ("album", "待机页 · 家庭相册"),
     ("tools", "工具箱"), ("tools.calc", "工具箱 · 科学计算"), ("tools.dict", "工具箱 · 英语词典"), ("tools.sched", "工具箱 · 课程表"),
-    ("tools.fx", "工具箱 · 汇率换算"), ("tools.worldclock", "工具箱 · 世界时钟"), ("tools.meds", "工具箱 · 吃药提醒"), ("tools.cd", "工具箱 · 倒数日"), ("tutor", "AI 讲题"),
+    ("tools.fx", "工具箱 · 汇率换算"), ("tools.worldclock", "工具箱 · 世界时钟"), ("tools.meds", "工具箱 · 吃药提醒"), ("tools.cd", "工具箱 · 倒数日"), ("tools.tide", "工具箱 · 潮汐"), ("tutor", "AI 讲题"),
     ("close", "关掉当前页面"),
 ]
 # 工具箱几页的叫法（来自 fubin0478/thinksmart-view 的工具箱）
 TOOL_WORDS = [("worldclock", r"世界时钟|时区|各地时间"), ("calc", r"科学计算器?|计算器"), ("dict", r"英语词典|英文词典|词典|查单词"),
-              ("sched", r"课程表|课表"), ("fx", r"汇率换算|汇率|换算汇率"), ("meds", r"吃药提醒|吃药打卡|药的提醒"), ("cd", r"倒数日|纪念日|倒计日"), ("", r"工具箱")]
+              ("sched", r"课程表|课表"), ("fx", r"汇率换算|汇率|换算汇率"), ("meds", r"吃药提醒|吃药打卡|药的提醒"), ("cd", r"倒数日|纪念日|倒计日"), ("tide", r"潮汐表?|赶海"), ("", r"工具箱")]
 PAGE_IDS = [p[0] for p in PAGES]
 
 DEFAULT_CUSTOM = [{
@@ -342,12 +343,47 @@ def _builtin(t: str, now: datetime.datetime, raw: str = ""):
         return plan
 
     # ---- 播放、学习陪伴
-    if re.fullmatch(r"(?:停止|关掉|关闭|停)(?:播放|音乐|电台|广播|收音机|助眠声|雨声|白噪音|歌|儿歌|故事)|别放了|停止播放|不听了|别唱了|停|停下|停下来", t):
+    if re.fullmatch(r"(?:停止|关掉|关闭|停)(?:播放|音乐|电台|广播|收音机|助眠声|雨声|白噪音|粉红噪音|褐噪音|歌|儿歌|故事)|别放了|停止播放|不听了|别唱了|停|停下|停下来", t):
         return Plan("media", "tool", "好的", tool="self.media.play", args={"action": "stop"})
     if re.fullmatch(r"(?:打开|开启|开)学习陪伴|看着我写作业", t):
         return Plan("media", "tool", "{结果}", tool="self.study.control", args={"action": "on"})
     if re.fullmatch(r"(?:关闭|关掉|关)学习陪伴", t):
         return Plan("media", "tool", "{结果}", tool="self.study.control", args={"action": "off"})
+    return None
+
+
+# 口语里只问不动手的（spoken_queries.py）→ (类别, 步骤, 参数, 说明)
+SPOKEN = {
+    "volume": ("volume", "read", {"what": "volume"}, "读现在的音量"),
+    "alarm_volume": ("volume", "read", {"what": "alarm_volume"}, "读闹钟的音量"),
+    "brightness": ("screen", "read", {"what": "brightness"}, "读屏幕亮度"),
+    "timer_left": ("cancel", "list", {"kind": "timer"}, "读倒计时还剩多久"),
+    "focus_left": ("cancel", "read", {"what": "focus"}, "读专注还剩多久"),
+    "alarm_today": ("cancel", "alarms_on", {"day": 0}, "读今天的闹钟"),
+    "alarm_tomorrow": ("cancel", "alarms_on", {"day": 1}, "读明天的闹钟"),
+    "next_alarm": ("cancel", "alarms_on", {}, "读下一个闹钟"),
+    "now_playing": ("music", "music", {"action": "status"}, "现在放的是什么（没在放就交给大模型）"),
+}
+
+
+def _spoken(raw: str, now: datetime.datetime):
+    """口语的问法 → Plan。只出「读一读、答一句」的：换了说法以后落到会动手的口令上，一律不算。"""
+    text = spoken_queries.normalize(raw)
+    kind = spoken_queries.match(text)
+    if kind in SPOKEN:
+        rule, steps, args, note = SPOKEN[kind]
+        return Plan(rule, "steps", "", steps=steps, args=dict(args), note=note)
+    if kind == "performance":
+        return Plan("weather", "tool", "", tool="self.device.performance", args={})
+    if kind and kind.startswith("weather_"):
+        return Plan("weather", "answer", "", note="weather", args={"day": 0, "ask": text, "item": kind[8:]})
+    if kind:
+        return _builtin({"time": "现在几点", "date": "今天几号", "lunar": "农历几号"}[kind], now)
+    if text == raw.lower():
+        return None
+    plan = _builtin(to_digits(text), now, text)     # 换成常用说法再认一次：「今儿个几号」「外头冷不冷」
+    if plan and (plan.kind == "answer" or plan.steps == "list" or plan.tool == "self.device.performance"):
+        return plan
     return None
 
 
@@ -633,7 +669,7 @@ def match(text: str, cfg: dict = None, now: datetime.datetime = None):
     if plan:
         return plan, t
     builtin = cfg.get("builtin") or {}
-    plan = _builtin(t, now, raw)
+    plan = _spoken(raw, now) or _builtin(t, now, raw)
     if plan and not (builtin.get(plan.rule) or {}).get("enabled", True):
         return None, t
     override = (builtin.get(plan.rule) or {}).get("reply") if plan else ""

@@ -112,13 +112,13 @@ async def _run(conn, heard, plan, device):
                     return await _to_llm(conn, heard, "农历算不出来")
                 reply = f"今天是农历{lu['text']}" + (f"，{lu['term']}" if lu.get("term") else "") + (f"，{lu['festival']}" if lu.get("festival") else "")
             elif plan.note == "weather":
-                reply = await _weather(device, plan.args.get("day", 0), plan.args.get("ask", ""))
+                reply = await _weather(device, plan.args.get("day", 0), plan.args.get("ask", ""), plan.args.get("item", ""))
                 if not reply:
                     return await _to_llm(conn, heard, "天气查不到")
         elif plan.kind == "say":
             reply = plan.reply or "好的"
         else:
-            tools = [plan.tool] if plan.kind == "tool" else STEP_TOOLS[plan.steps]
+            tools = [plan.tool] if plan.kind == "tool" else [READS[plan.args["what"]]] if plan.steps == "read" else STEP_TOOLS[plan.steps]
             client = await _client(conn, tools)
             if client is None:
                 return await _to_llm(conn, heard, "设备没有这个工具")
@@ -139,8 +139,9 @@ async def _run(conn, heard, plan, device):
     await _speak(conn, heard, str(reply or "好的"))
 
 
-async def _weather(device: str, day: int, ask: str) -> str:
-    """住宅地址的天气说成一句话：今天（现在几度、天气、最高最低、下雨的可能）、明天、后天。查不到返回空，交给大模型。"""
+async def _weather(device: str, day: int, ask: str, item: str = "") -> str:
+    """住宅地址的天气说成一句话：今天（现在几度、天气、最高最低、下雨的可能）、明天、后天；item 是只问一项的
+    （high 最高、low 最低、humidity 湿度、air 空气、sunrise 日出、sunset 日落）。查不到返回空，交给大模型。"""
     from core.utils import device_homes, open_meteo
 
     home = device_homes.get(device or "")
@@ -151,11 +152,21 @@ async def _weather(device: str, day: int, ask: str) -> str:
         name = str(((merged.get("plugins") or {}).get("get_weather") or {}).get("home_location") or "").strip()
         if not name:
             return ""
+    n = lambda v: "?" if v is None else str(round(v))
     try:
+        if item in ("sunrise", "sunset"):
+            at = open_meteo.detail(*await open_meteo.fetch_detail(home, None if home else name)).get(item)
+            return f"今天{'日出' if item == 'sunrise' else '日落'}是 {at}。" if at else ""
         w = open_meteo.brief(*await open_meteo.fetch(home, None if home else name))
     except open_meteo.WeatherError:
         return ""
-    n = lambda v: "?" if v is None else str(round(v))
+    if item in ("high", "low"):
+        v = (w.get("today") or {}).get("max" if item == "high" else "min")
+        return "" if v is None else f"今天{'最高' if item == 'high' else '最低'} {n(v)} 度。"
+    if item == "humidity":
+        return "" if w.get("humidity") is None else f"现在外面湿度 {n(w['humidity'])}%。"
+    if item == "air":
+        return "" if w.get("pm25") is None else f"现在空气{w.get('air') or ''}，PM2.5 是 {n(w['pm25'])}。"
     d = w.get("today") if day == 0 else w.get("tomorrow") if day == 1 else None
     if day == 2 or not d:
         return ""
@@ -232,6 +243,48 @@ async def _list(conn, client, plan, device):
     return f"有 {len(items)} 个：" + "；".join(parts) + more
 
 
+_CLOCK = re.compile(r"(\d{1,2}:\d{2})")
+
+
+async def _alarms_on(conn, client, plan, device):
+    """「明天有闹钟吗」「下个闹钟什么时候响」：设备的列表按响的先后排，when 开头是「今天」「明天」。"""
+    data = await _call(conn, client, "self.alarm.list", {"kind": "alarm"})
+    items = data.get("items") or []
+    day = plan.args.get("day")
+    if day is None:
+        if not items:
+            return "现在没有闹钟"
+        one = items[0]
+        return f"下一个闹钟是{_short_when(one.get('when'))}" + (f"，{one['label']}" if one.get("label") else "")
+    name = "今天" if day == 0 else "明天"
+    hits = [i for i in items if str(i.get("when") or "").startswith(name)]
+    if day == 1 and any(i.get("repeat") and str(i.get("when") or "").startswith("今天") for i in items):
+        return None                       # 重复的闹钟只列下一次（今天那次），明天响不响看不出来：交给大模型
+    if not hits:
+        return "明天没有闹钟" if day else "今天没有要响的闹钟了"
+    times = [m.group(1) if (m := _CLOCK.search(str(i.get("when")))) else _short_when(i.get("when")) for i in hits]
+    return f"{name}有 {len(hits)} 个闹钟：" + "、".join(times[:5])
+
+
+async def _read(conn, client, plan, device):
+    """只读一项说出来：音量、闹钟音量、亮度、专注还剩多久。"""
+    what = plan.args.get("what")
+    data = await _call(conn, client, READS[what], {"action": "status"} if what == "focus" else {})
+    if what == "focus":
+        if data.get("phase") in (None, "idle") or not data.get("minutes_left"):
+            return "现在没在专注计时"
+        return f"{'休息' if data['phase'] == 'break' else '专注'}还剩 {data['minutes_left']} 分钟"
+    v = data.get("level" if what == "brightness" else "volume")
+    if not isinstance(v, (int, float)):
+        return None
+    return f"{SAY_READ[what]} {round(v)}"
+
+
+SAY_READ = {"volume": "现在音量", "alarm_volume": "闹钟音量", "brightness": "屏幕亮度"}
+READS = {"volume": "self.audio_speaker.get_volume", "alarm_volume": "self.alarm.get_volume",
+         "brightness": "self.screen.get_brightness", "focus": "self.focus.control"}
+
+
 async def _music(conn, client, plan, device):
     """放歌（设计画布第 58 块）：设备说 pass（没在放歌却说「暂停」、音乐库里没找到、没标儿歌）就交给大模型。"""
     data = await _call(conn, client, "self.music.play", plan.args)
@@ -240,9 +293,10 @@ async def _music(conn, client, plan, device):
     return _said(data) or "好的"
 
 
-STEPS = {"volume": _volume, "mute": _mute, "unmute": _unmute, "cancel_one": _cancel_one, "list": _list, "music": _music}
+STEPS = {"volume": _volume, "mute": _mute, "unmute": _unmute, "cancel_one": _cancel_one, "list": _list, "music": _music,
+         "alarms_on": _alarms_on, "read": _read}
 STEP_TOOLS = {"volume": ["self.audio_speaker.get_volume", "self.audio_speaker.set_volume"],
               "mute": ["self.audio_speaker.get_volume", "self.audio_speaker.set_volume"],
               "unmute": ["self.audio_speaker.set_volume"],
               "cancel_one": ["self.alarm.list", "self.alarm.cancel"], "list": ["self.alarm.list"],
-              "music": ["self.music.play"]}
+              "music": ["self.music.play"], "alarms_on": ["self.alarm.list"]}

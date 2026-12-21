@@ -12,6 +12,7 @@ import hashlib
 import http.client
 import ipaddress
 import json
+import math
 import re
 import secrets
 import socket
@@ -106,9 +107,9 @@ def clear_caches(source: str | None = None) -> None:
 
 
 def _extract_sub_dict(cfg: object, source: str | None = None) -> dict:
-    if not isinstance(cfg, dict):
-        return default_source_config(source) if source in VALID_PROTOCOLS else {}
     src = str(source).strip().lower() if source else ''
+    if not isinstance(cfg, dict):
+        return default_source_config(src) if src in VALID_PROTOCOLS else {}
     if src in VALID_PROTOCOLS:
         slot = cfg.get(src)
         if isinstance(slot, dict):
@@ -147,7 +148,15 @@ def any_source_active(cfg: object) -> bool:
 def _is_forbidden_ip(ip_obj) -> bool:
     mapped = getattr(ip_obj, 'ipv4_mapped', None)
     if mapped is not None:
-        ip_obj = mapped
+        return _is_forbidden_ip(mapped)
+    s64 = getattr(ip_obj, 'sixtofour', None)
+    if s64 is not None and _is_forbidden_ip(s64):
+        return True
+    trd = getattr(ip_obj, 'teredo', None)
+    if isinstance(trd, tuple):
+        for tip in trd:
+            if tip is not None and _is_forbidden_ip(tip):
+                return True
     if (
         ip_obj.is_loopback
         or ip_obj.is_link_local
@@ -173,6 +182,12 @@ def _is_allowed_subsonic_host(host: str, resolve_dns: bool = True) -> bool:
         return not _is_forbidden_ip(ip)
     except ValueError:
         pass
+    if ':' not in h:
+        try:
+            ip4 = ipaddress.IPv4Address(socket.inet_aton(h))
+            return not _is_forbidden_ip(ip4)
+        except OSError:
+            pass
     if not resolve_dns:
         return True
     try:
@@ -218,6 +233,8 @@ def validate_subsonic_url(raw_url: object, resolve_dns: bool = True) -> tuple[st
         port = sp.port
     except ValueError:
         return None, '服务器地址端口或格式无效'
+    if port is not None and not (1 <= port <= 65535):
+        return None, '服务器地址端口或格式无效'
     if sp.scheme not in ('http', 'https'):
         return None, '服务器地址只支持 http:// 或 https://'
     if sp.username is not None or sp.password is not None:
@@ -242,9 +259,11 @@ def normalize_subsonic_config(raw: object, prev: object = None, *, source: str |
     """Validate and merge incoming NAS/OpenSubsonic/fnMusic/SMB config update while preserving saved password if omitted."""
     if not isinstance(raw, dict):
         return None, '配置参数必须是 JSON 对象'
-    fixed_src = str(source).strip().lower() if source in VALID_PROTOCOLS else ''
+    src_norm = str(source).strip().lower() if source else ''
+    fixed_src = src_norm if src_norm in VALID_PROTOCOLS else ''
     raw_proto = fixed_src or raw.get('protocol')
-    prev_extracted = _extract_sub_dict(prev, source=fixed_src or None)
+    prev_hint = fixed_src or (str(raw.get('protocol') or '').strip().lower() if str(raw.get('protocol') or '').strip().lower() in VALID_PROTOCOLS else '')
+    prev_extracted = _extract_sub_dict(prev, source=prev_hint or None)
     if not fixed_src:
         raw_proto = raw.get('protocol', prev_extracted.get('protocol', 'subsonic'))
     protocol = str(raw_proto if raw_proto is not None else 'subsonic').strip().lower() or 'subsonic'
@@ -323,8 +342,9 @@ def normalize_subsonic_config(raw: object, prev: object = None, *, source: str |
 
 
 def public_subsonic_config(cfg: object, source: str | None = None) -> dict[str, object]:
+    src_norm = str(source).strip().lower() if source else ''
     sub = _extract_sub_dict(cfg, source=source)
-    protocol = source if source in VALID_PROTOCOLS else _protocol_of(sub)
+    protocol = src_norm if src_norm in VALID_PROTOCOLS else _protocol_of(sub)
     def_name = DEFAULT_SOURCE_NAMES.get(protocol, 'NAS音乐')
     url = str(sub.get('url') or '').strip()
     user = str(sub.get('username') or '').strip()
@@ -805,6 +825,20 @@ def get_playlist_tracks_checked(cfg: object, pl_id: str, timeout: float = 6.0, *
         return [], _redact_err_text(exc) or 'NAS 曲库读取失败'
 
 
+def get_cue_range(cfg: object, song_id: str, timeout: float = 6.0, *, source: str | None = None,
+                  album_id: str = '', probe_duration=None) -> dict | None:
+    """Start/duration of a track inside a whole-image CUE album (fnOS Music only)."""
+    sub = _extract_sub_dict(cfg, source=source)
+    if not is_subsonic_active(sub) or _protocol_of(sub) != 'fnmusic':
+        return None
+    sid = str(song_id or '').strip()
+    aid = str(album_id or '').strip()
+    if not sid or not aid or not _SONG_ID_RE.fullmatch(sid) or not _SONG_ID_RE.fullmatch(aid):
+        return None
+    import thinksmart_fnmusic as fnm
+    return fnm.get_cue_range(sub, sid, aid, timeout=timeout, probe_duration=probe_duration)
+
+
 def _playlist_tracks(sub: dict, pub: dict, pid: str, timeout: float) -> list[dict]:
     sname = str(pub['name'])
     if pid == 'subsonic:random':
@@ -815,18 +849,26 @@ def _playlist_tracks(sub: dict, pub: dict, pid: str, timeout: float) -> list[dic
         sr = _api_get_json(sub, 'getStarred2', timeout=timeout)
         node = sr.get('starred2') if isinstance(sr.get('starred2'), dict) else {}
         tracks = _song_list_from(node.get('song'), sname)
+        sig = _cfg_sig(sub)
         with _STAR_LOCK:
-            _STAR_CACHE[_cfg_sig(sub)] = (time.monotonic(), {t['subsonic_id'] for t in tracks})
+            if len(_STAR_CACHE) >= 8 and sig not in _STAR_CACHE:
+                _STAR_CACHE.clear()
+            _STAR_CACHE[sig] = (time.monotonic(), {t['subsonic_id'] for t in tracks})
         return tracks
     if pid == 'subsonic:recent':
-        albs, err = get_albums(sub, 'newest', size=8, timeout=timeout)
+        rec_deadline = time.monotonic() + max(2.0, float(timeout or 6.0))
+        albs, err = get_albums(sub, 'newest', size=8, timeout=min(float(timeout or 6.0), max(1.5, rec_deadline - time.monotonic())))
         if err:
             raise RuntimeError(err)
         tracks = []
         for alb in albs[:6]:
-            sr_a = _api_get_json(sub, 'getAlbum', {'id': alb['id']}, timeout=timeout)
-            anode = sr_a.get('album') if isinstance(sr_a.get('album'), dict) else {}
-            tracks.extend(_song_list_from(anode.get('song'), sname))
+            rem_a = rec_deadline - time.monotonic()
+            if rem_a <= 0.4:
+                break
+            with contextlib.suppress(Exception):
+                sr_a = _api_get_json(sub, 'getAlbum', {'id': alb['id']}, timeout=min(float(timeout or 6.0), max(1.0, rem_a)))
+                anode = sr_a.get('album') if isinstance(sr_a.get('album'), dict) else {}
+                tracks.extend(_song_list_from(anode.get('song'), sname))
             if len(tracks) >= 60:
                 break
         return tracks[:60]
@@ -845,6 +887,74 @@ def _playlist_tracks(sub: dict, pub: dict, pid: str, timeout: float) -> list[dic
         pnode = sr.get('playlist') if isinstance(sr.get('playlist'), dict) else {}
         return _song_list_from(pnode.get('entry'), sname)
     return []
+
+
+_CJK_ST_PAIRS = (
+    '伤傷', '爱愛', '梦夢', '风風', '语語', '岁歲', '恋戀', '泪淚', '华華', '国國',
+    '粤粵', '独獨', '听聽', '说說', '谁誰', '让讓', '过過', '还還', '这這', '来來',
+    '时時', '间間', '离離', '红紅', '蓝藍', '云雲', '飞飛', '鸟鳥', '鱼魚', '龙龍',
+    '凤鳳', '声聲', '乐樂', '记記', '忆憶', '尘塵', '缘緣', '叹嘆', '愿願', '灯燈',
+    '烟煙', '烛燭', '温溫', '旧舊', '双雙', '单單', '无無', '万萬', '阳陽', '阴陰',
+    '飘飄', '远遠', '边邊', '乡鄉', '岛島', '岭嶺', '峡峽', '湾灣', '樱櫻', '叶葉',
+    '树樹', '惊驚', '错錯', '对對', '给給', '总總', '会會', '没沒', '为為', '从從',
+    '两兩', '点點', '头頭', '脸臉', '关關', '开開', '门門', '问問', '见見', '觉覺',
+    '亲親', '欢歡', '难難', '绝絕', '断斷', '残殘', '终終', '经經', '网網', '线線',
+    '结結', '续續', '轻輕', '车車', '轮輪', '转轉', '载載', '辉輝', '辈輩', '达達',
+    '选選', '遗遺', '医醫', '释釋', '铁鐵', '银銀', '镜鏡', '长長', '闪閃', '阁閣',
+    '阅閱', '际際', '随隨', '隐隱', '电電', '雾霧', '静靜', '响響', '页頁', '顶頂',
+    '顺順', '须須', '预預', '领領', '频頻', '题題', '额額', '颜顏', '类類', '顾顧',
+    '显顯', '饮飲', '饭飯', '饰飾', '馆館', '马馬', '驱驅', '验驗', '体體', '闹鬧',
+    '郁鬱', '鲜鮮', '鲸鯨', '鸣鳴', '鸦鴉', '鸭鴨', '鸿鴻', '鸽鴿', '鹅鵝', '鹏鵬',
+    '鹤鶴', '鹰鷹', '丽麗', '麦麥', '黄黃', '齐齊', '齿齒', '龄齡', '龟龜', '伦倫',
+    '刘劉', '张張', '学學', '荣榮', '陈陳', '邓鄧', '许許', '谦謙', '杨楊', '钰鈺',
+    '莹瑩', '苏蘇', '联聯', '谭譚', '咏詠', '罗羅', '卢盧', '赵趙', '传傳', '郑鄭',
+    '恒恆', '费費', '驹駒', '宝寶', '滚滾', '辑輯', '录錄', '专專', '怀懷', '剧劇',
+    '场場', '视視', '动動', '画畫', '戏戲', '钢鋼', '萨薩', '团團', '现現', '实實',
+    '买買', '卖賣', '东東', '书書', '写寫', '归歸', '变變', '弯彎', '当當', '战戰',
+    '拥擁', '择擇', '摇搖', '摆擺', '携攜', '敌敵', '数數', '昼晝', '晓曉', '杀殺',
+    '极極', '桥橋', '档檔', '样樣', '检檢', '楼樓', '气氣', '决決', '浅淺', '济濟',
+    '满滿', '灭滅', '灵靈', '热熱', '烧燒', '牵牽', '犹猶', '狱獄', '环環', '产產',
+    '异異', '疯瘋', '痴癡', '尽盡', '盘盤', '众眾', '睁睜', '礼禮', '祸禍', '禅禪',
+    '种種', '积積', '称稱', '稳穩', '穷窮', '竞競', '笔筆', '笼籠', '简簡', '节節',
+    '苍蒼', '荡蕩', '药藥', '莲蓮', '获獲', '营營', '艺藝', '虚虛', '号號', '蚀蝕',
+    '装裝', '补補', '袭襲', '观觀', '览覽', '触觸', '词詞', '诗詩', '话話', '认認',
+    '设設', '访訪', '证證', '评評', '诉訴', '诚誠', '误誤', '请請', '诺諾', '读讀',
+    '课課', '调調', '谈談', '谋謀', '谢謝', '谣謠', '谱譜', '贝貝', '负負', '财財',
+    '贤賢', '质質', '贵貴', '贴貼', '贺賀', '贼賊', '资資', '赋賦', '赏賞', '赔賠',
+    '赖賴', '赞贊', '赠贈', '赢贏', '跃躍', '踪蹤', '软軟', '较較', '辅輔', '辆輛',
+    '输輸', '辞辭', '辽遼', '迁遷', '迈邁', '运運', '进進', '违違', '连連', '迟遲',
+    '迹跡', '逊遜', '递遞', '遥遙', '邻鄰', '酿釀', '针針', '钉釘', '钟鐘', '钦欽',
+    '钩鉤', '钮鈕', '钱錢', '钻鑽', '铃鈴', '铜銅', '铭銘', '锁鎖', '锐銳', '锡錫',
+    '锦錦', '键鍵', '镇鎮', '闭閉', '闯闖', '闲閒', '闷悶', '闻聞', '阔闊', '队隊',
+    '阵陣', '阶階', '陆陸', '险險', '雏雛', '韦韋', '韩韓', '韵韻', '项項', '顽頑',
+    '顿頓', '颁頒', '颂頌', '颇頗', '颈頸', '颗顆', '颠顛', '饥饑', '饱飽', '饶饒',
+    '驭馭', '驯馴', '驰馳', '驳駁', '驻駐', '驼駝', '驾駕', '驿驛', '骄驕', '骤驟',
+    '鲁魯', '鲤鯉', '党黨',
+)
+_CJK_S2T_TABLE = str.maketrans({p[0]: p[1] for p in _CJK_ST_PAIRS})
+_CJK_T2S_TABLE = str.maketrans({p[1]: p[0] for p in _CJK_ST_PAIRS})
+
+
+def to_traditional_query(text: str) -> str:
+    return str(text or '').translate(_CJK_S2T_TABLE)
+
+
+def to_simplified_query(text: str) -> str:
+    return str(text or '').translate(_CJK_T2S_TABLE)
+
+
+def query_cjk_fallback(query: str) -> str:
+    """Return opposite-script Chinese variant for zero-hit NAS search fallback, or '' if unchanged."""
+    q = str(query or '').strip()
+    if not q:
+        return ''
+    trad = to_traditional_query(q)
+    if trad != q:
+        return trad
+    simp = to_simplified_query(q)
+    if simp != q:
+        return simp
+    return ''
 
 
 def search_songs(cfg: object, query: str, limit: int = 30, offset: int = 0, timeout: float = 5.0, *, source: str | None = None) -> list[dict]:
@@ -879,7 +989,22 @@ def search_songs_checked(cfg: object, query: str, limit: int = 30, offset: int =
     except Exception as exc:
         return [], str(exc)
     s3 = sr.get('searchResult3') if isinstance(sr.get('searchResult3'), dict) else {}
-    return _song_list_from(s3.get('song'), str(pub['name'])), None
+    tracks = _song_list_from(s3.get('song'), str(pub['name']))
+    if not tracks and off == 0:
+        alt_q = query_cjk_fallback(q)
+        if alt_q:
+            try:
+                sr2 = _api_get_json(
+                    sub,
+                    'search3',
+                    {'query': alt_q, 'songCount': lim, 'songOffset': 0, 'artistCount': 0, 'albumCount': 0},
+                    timeout=min(float(timeout or 5.0), 4.0),
+                )
+                s3_alt = sr2.get('searchResult3') if isinstance(sr2.get('searchResult3'), dict) else {}
+                tracks = _song_list_from(s3_alt.get('song'), str(pub['name']))
+            except Exception:
+                pass
+    return tracks, None
 
 
 _INLINE_LRC_TAG_RE = re.compile(r'<\d+:\d+(?:[.:]\d+)?>')
@@ -891,6 +1016,8 @@ def _clean_lrc_text(txt: str) -> str:
 
 
 _LRC_OFFSET_RE = re.compile(r'^\s*\[offset:\s*([+-]?\d{1,6})\s*\]', re.I | re.M)
+_LRC_TS_TAG_RE = re.compile(r'\[(\d+):(\d+(?:[.:]\d+)?)\]')
+_LRC_LEAD_TS_RE = re.compile(r'^((?:\s*\[\d+:\d+(?:[.:]\d+)?\])+)\s*(.*)$')
 
 
 def _parse_lrc_lines(raw_text: str, early_ms: int = 0) -> list[dict]:
@@ -901,10 +1028,13 @@ def _parse_lrc_lines(raw_text: str, early_ms: int = 0) -> list[dict]:
     parsed = []
     for line in raw.splitlines():
         s = line.strip()
-        tags = re.findall(r'\[(\d+):(\d+(?:[.:]\d+)?)\]', s)
+        m_lead = _LRC_LEAD_TS_RE.match(s)
+        if not m_lead:
+            continue
+        tags = _LRC_TS_TAG_RE.findall(m_lead.group(1))
         if not tags:
             continue
-        txt = _clean_lrc_text(re.sub(r'^(?:\[\d+:\d+(?:[.:]\d+)?\])+', '', s))
+        txt = _clean_lrc_text(_LRC_TS_TAG_RE.sub(' ', m_lead.group(2)))
         if txt and not txt.startswith('offset:'):
             for mm, ss in tags:
                 parsed.append({'time': round(max(0.0, int(mm) * 60 + float(ss.replace(':', '.')) - shift), 2), 'text': txt})
@@ -939,10 +1069,12 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
         import thinksmart_smb_music as smbm
         return smbm.get_lyrics(sub, song_id, timeout=timeout)
     sid = str(song_id or '').strip()
+    deadline = time.monotonic() + max(1.0, float(timeout or 4.0))
     plain_fallback: list[str] = []
     if sid and _SONG_ID_RE.fullmatch(sid):
         with contextlib.suppress(Exception):
-            sr = _api_get_json(sub, 'getLyricsBySongId', {'id': sid}, timeout=timeout)
+            rem1 = max(1.0, deadline - time.monotonic())
+            sr = _api_get_json(sub, 'getLyricsBySongId', {'id': sid}, timeout=rem1)
             ll = sr.get('lyricsList') if isinstance(sr.get('lyricsList'), dict) else {}
             items = ll.get('structuredLyrics') if isinstance(ll.get('structuredLyrics'), list) else []
             # Prefer synced structured lyrics first
@@ -950,6 +1082,10 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
                 if not isinstance(item, dict):
                     continue
                 lines = item.get('line') if isinstance(item.get('line'), list) else []
+                off_raw = item.get('offset')
+                off_ms = 0
+                if isinstance(off_raw, (int, float)) and not isinstance(off_raw, bool) and math.isfinite(float(off_raw)) and abs(float(off_raw)) < 600000:
+                    off_ms = int(round(float(off_raw)))
                 if item.get('synced'):
                     parsed = []
                     for ln in lines:
@@ -959,14 +1095,14 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
                         if not val:
                             continue
                         st_ms = ln.get('start')
-                        if isinstance(st_ms, (int, float)) and not isinstance(st_ms, bool):
-                            parsed.append({'time': round(max(0.0, float(st_ms)) / 1000.0, 2), 'text': val})
+                        if isinstance(st_ms, (int, float)) and not isinstance(st_ms, bool) and math.isfinite(float(st_ms)):
+                            parsed.append({'time': round(max(0.0, float(st_ms) - off_ms) / 1000.0, 2), 'text': val})
                     if parsed:
                         parsed.sort(key=lambda x: x['time'])
                         return parsed
                 else:
                     raw_blob = '\n'.join(str(ln.get('value') or '') for ln in lines if isinstance(ln, dict))
-                    lrc = _parse_lrc_lines(raw_blob)
+                    lrc = _parse_lrc_lines(raw_blob, early_ms=off_ms)
                     if lrc:
                         return lrc
                     if not plain_fallback:
@@ -975,19 +1111,17 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
                             if isinstance(ln, dict) and (cleaned := _clean_lrc_text(ln.get('value') or ''))
                         ]
 
-    if artist or title:
+    rem2 = deadline - time.monotonic()
+    if (artist or title) and rem2 > 0.5:
         with contextlib.suppress(Exception):
-            sr2 = _api_get_json(sub, 'getLyrics', {'artist': str(artist or '').strip(), 'title': str(title or '').strip()}, timeout=timeout)
+            sr2 = _api_get_json(sub, 'getLyrics', {'artist': str(artist or '').strip(), 'title': str(title or '').strip()}, timeout=max(1.0, rem2))
             lyr = sr2.get('lyrics') if isinstance(sr2.get('lyrics'), dict) else {}
             val = str(lyr.get('value') or '')
-            lrc = _parse_lrc_lines(val)
-            if lrc:
-                return lrc
-            if not plain_fallback and val.strip():
-                plain_fallback = [
-                    cleaned for x in val.replace('\r\n', '\n').splitlines()
-                    if (cleaned := _clean_lrc_text(x))
-                ]
+            lines2 = lyric_lines(val)
+            if lines2 and not lines2[0].get('unsynced'):
+                return lines2
+            if not plain_fallback and lines2:
+                plain_fallback = [ln['text'] for ln in lines2 if ln.get('text')]
 
     return _plain_lyric_lines(plain_fallback)
 
@@ -1099,7 +1233,10 @@ def build_stream_url(cfg: object, song_id: str, quality_level: str = 'lossless',
 
 def is_valid_configured_stream_url(cfg: object, url: object) -> bool:
     """Verify URL matches the currently configured Subsonic server origin and /rest/stream path."""
-    if not isinstance(url, str) or not url.strip():
+    if not isinstance(url, str):
+        return False
+    u_s = url.strip()
+    if not u_s or any(ord(c) <= 0x20 or ord(c) == 0x7f for c in u_s):
         return False
     sub = _extract_sub_dict(cfg)
     if _protocol_of(sub) != 'subsonic' or not is_subsonic_active(sub):
@@ -1234,9 +1371,17 @@ def fetch_cover(cfg: object, cover_id: str, size: int = 500, timeout: float = 5.
                 neg_cache = True
                 data = b''
             else:
-                data = _read_bounded(resp, MAX_COVER_BYTES)
-                if not data:
+                cl = str(resp.headers.get('Content-Length') or '').strip()
+                if cl.isdigit() and int(cl) > MAX_COVER_BYTES:
                     neg_cache = True
+                    data = b''
+                else:
+                    raw = resp.read(MAX_COVER_BYTES + 1)
+                    if not raw or len(raw) > MAX_COVER_BYTES:
+                        neg_cache = True
+                        data = b''
+                    else:
+                        data = raw
     except urllib.error.HTTPError as he:
         he.close()
         if he.code in (404, 410):

@@ -1,5 +1,55 @@
 "use strict";
 // Display only the selected screen. Never embed raw device strings as markup.
+
+// 音量和亮度（想法来自 fubin0478/thinksmart-view 后台的即时滑块）：一块常驻的节点，详情面板重画时挪回 #fm-live-slot，
+// 拖着的时候面板不重画（busy）。读 device-live 时网关让设备一分钟内每秒查一次，拖完一秒内生效。
+function fleetLive(alive) {
+  const el=document.createElement("section");
+  el.className="fm-live";
+  el.innerHTML=`<div class="fm-heading">${glyph("volume")}音量和亮度<small></small></div>
+    ${[["volume","音量","volume"],["brightness","亮度","sun"]].map(([k,label,icon])=>`<label class="fl-row">
+      <span>${glyph(icon)}${label}</span><input type="range" min="0" max="100" step="1" data-k="${k}" aria-label="${label}" disabled><output>—</output></label>`).join("")}`;
+  const note=el.querySelector("small"), inputs=[...el.querySelectorAll("input")];
+  let device=null, data={}, dragging=false, sentAt=0, pend={}, timer=null, poller=null;
+  const paint=()=>{
+    const ok=data.supported && data.online;
+    note.textContent=!device?"":!data.supported?"需客户端 0.1.744 以上":!data.online?"设备离线":data.dark?"屏幕熄着：亮屏后用这个亮度":"拖动后一秒内生效";
+    for(const i of inputs){
+      i.disabled=!ok;
+      if(dragging || Date.now()-sentAt<2500) continue;       // 刚拖完：等设备报上新的值，不跳回去
+      const v=data[i.dataset.k];
+      if(Number.isFinite(v)) i.value=v;
+      i.nextElementSibling.textContent=Number.isFinite(v)?v:"—";
+    }
+  };
+  const send=()=>{
+    timer=null;
+    if(!device || !Object.keys(pend).length) return;
+    const body={device,...pend}; pend={}; sentAt=Date.now();
+    api("device-live",body).catch(err=>toast(err.message,true));
+  };
+  async function read(){
+    if(!device || !alive()) { clearInterval(poller); poller=null; return; }
+    try { const r=await api("device-live?device="+encodeURIComponent(device),undefined,true); if(r && r.ok) data=r; }
+    catch { data={}; }
+    paint();
+  }
+  for(const i of inputs){
+    i.addEventListener("pointerdown",()=>{dragging=true;});
+    for(const ev of ["pointerup","pointercancel","blur"]) i.addEventListener(ev,()=>{dragging=false;});
+    i.addEventListener("input",()=>{
+      i.nextElementSibling.textContent=i.value;
+      pend[i.dataset.k]=+i.value; sentAt=Date.now();
+      if(!timer) timer=setTimeout(send,200);                 // 拖动中每 0.2 秒送一次
+    });
+    i.addEventListener("change",()=>{dragging=false; clearTimeout(timer); send();});
+  }
+  return {el, busy:()=>dragging,
+    show(id){
+      if(id!==device){ device=id; data={}; paint(); read(); }
+      if(!poller) poller=setInterval(read,3000);              // 开着就一直盯着：设备保持每秒查
+    }};
+}
 function fleetDetail(x,h,d,connected,sending,shooting) {
   const id=x.device_id, offline=x.state==="offline" || !connected;
   const job=x.job, pending=activeJob(job), unavailable=offline || !x.ready || pending || sending;
@@ -29,6 +79,7 @@ function fleetDetail(x,h,d,connected,sending,shooting) {
     <div class="fm-actions">${button("locate","识别设备","locate",unavailable)}
       ${button("shot",shooting||h.pending?"截图中…":"截屏","camera",offline||shooting||h.pending)}
       ${button("check","检查更新","update",unavailable)}</div>
+    <div id="fm-live-slot"></div>
     ${job?`<div role="status" class="fm-result ${["failed","expired","unknown"].includes(job.state)?"bad":pending?"wait":"ok"}">
       ${esc(actionLabels[job.action])} · ${esc(job.message)} <time>${fleetTime(job.at)}</time></div>`:""}
     <section><div class="fm-heading">${glyph("status")}设备健康<small>${h.waiting?"等待重启后的首次上报":h.at?(stale?"上次上报 ":"更新于 ")+fleetTime(h.at):"暂无上报"}</small></div>

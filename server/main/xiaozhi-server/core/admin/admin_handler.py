@@ -36,6 +36,7 @@ from core.admin.grokbot import GrokBotAdmin
 from core.admin.status import _claude_version, collect_status
 from core import billing
 from core.admin.device_actions import DeviceActions
+from core.admin.device_live import DeviceLive
 from core.agent import album, chat_history, device_health, family, health, llm_router, media, photo_ask, reports
 from core.utils import local_voiceprint  # noqa: F401  导入时会初始化日志（asyncio.run），不能放到请求里再导入
 from core.agent.agent_session import ErrorKind
@@ -138,6 +139,7 @@ class AdminHandler:
         self.logger = logger
         self.grokbot = GrokBotAdmin(grokbot_credentials, logger=logger.bind(tag=TAG))
         self.device_actions = DeviceActions()
+        self.device_live = DeviceLive()   # 后台直接拖设备的音量、亮度
 
     def register(self, app: web.Application) -> None:
         app.add_routes(
@@ -177,6 +179,8 @@ class AdminHandler:
                 web.get("/admin/api/device-health", self.handle_device_health),
                 web.get("/admin/api/device-actions", self.handle_device_actions),
                 web.post("/admin/api/device-actions", self.handle_device_action),
+                web.get("/admin/api/device-live", self.handle_device_live),
+                web.post("/admin/api/device-live", self.handle_device_live_set),
                 web.post("/kiosk/device-action", self.handle_device_ack),
                 web.post("/admin/api/device-health/screenshot", self.handle_device_screenshot_request),
                 web.get("/admin/api/device-health/screenshot/{device}", self.handle_device_screenshot),
@@ -334,6 +338,7 @@ class AdminHandler:
                 web.get("/admin/api/album", self.handle_album),
                 web.post("/admin/api/album", self.handle_album_save),
                 web.post("/admin/api/album/upload", self.handle_album_upload),
+                web.post("/admin/api/album/immich-albums", self.handle_album_immich),
                 web.get("/admin/api/album/photo/{id}", self.handle_album_photo),
                 web.get("/kiosk/album", self.handle_kiosk_album),
                 web.post("/kiosk/album/settings", self.handle_kiosk_album_settings),
@@ -1637,6 +1642,7 @@ class AdminHandler:
         from core.utils.util import get_local_ip
         port = int((self.config.get("server") or {}).get("http_port", 8003))
         return self._json({"ok": True, "count": reports.count(device), "playing": playing,
+                           **self.device_live.beat(device, body.get("live")),   # 后台拖的音量、亮度；后台看着时让它每秒查
                            "control": self.device_actions.heartbeat(device, body.get("control")),
                            "admin": f"http://{get_local_ip()}:{port}/admin",
                            "screenshot": device_health.take_pending(device)})   # 后台点了「截一张」（设计画布第 83 块）
@@ -1703,6 +1709,31 @@ class AdminHandler:
         except ValueError as e:
             return self._error(str(e), 409)
         return self._json({"ok": True, **result})
+
+    async def handle_device_live(self, request: web.Request):
+        """?device=…：这台设备现在的音量、亮度、屏幕熄没熄（设备每次查待汇报时报上来的）。后台读一次，设备就在一分钟内每秒查一次。"""
+        self._require_login(request)
+        device = request.query.get("device") or ""
+        if not device or len(device) > 128:
+            return self._error("请指定设备", 400)
+        return self._json({"ok": True, **self.device_live.view(device)})
+
+    async def handle_device_live_set(self, request: web.Request):
+        """{"device", "volume"?, "brightness"?}：后台拖了滑块，设备下一次查询（一秒内）时设上。"""
+        self._require_login(request)
+        origin = request.headers.get("Origin")
+        if ((origin and origin != f"{request.scheme}://{request.host}")
+                or request.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site")):
+            return self._error("请从当前网关后台发起操作", 403)
+        body = await self._read_json(request)
+        device = body.get("device")
+        if not isinstance(device, str) or not device or len(device) > 128:
+            return self._error("请指定设备", 400)
+        try:
+            got = self.device_live.set(device, body)
+        except ValueError as e:
+            return self._error(str(e), 400)
+        return self._json({"ok": True, **got})
 
     async def handle_device_ack(self, request: web.Request):
         if not self._from_this_machine(request):
@@ -3365,6 +3396,16 @@ class AdminHandler:
         self._require_login(request)
         names = await self._blocking(self._device_names)
         return self._json({"ok": True, **await self._blocking(album.view, names)})
+
+    async def handle_album_immich(self, request: web.Request):
+        """{"url", "password"（API Key，空着用存着的）}：Immich 里有哪些相册（后台挑一个跟随）。"""
+        self._require_login(request)
+        body = await self._read_json(request)
+        try:
+            albums = await self._blocking(album.immich_albums, body)
+        except album.AlbumError as e:
+            return self._error(str(e), 400)
+        return self._json({"ok": True, "albums": albums})
 
     async def handle_album_save(self, request: web.Request):
         self._require_login(request)

@@ -2,11 +2,11 @@
 // ---------- [xiaozhi-hub] 家庭相册（设计画布第 66 块，core/agent/album.py）：全家一份放在网关上，每台设备的待机页挑着放 ----------
 async function renderAlbum(root) {
   let d = await api("album");
-  const st = { filter: lsGet("adm-album-filter") || "all", sel: new Set(), shown: 120, up: null };
+  const st = { filter: lsGet("adm-album-filter") || "all", sel: new Set(), shown: 120, up: null, nasKind: null, immich: null };
   const save = async (body, msg) => { try { d = await api("album", body); draw(); if (msg) toast(msg); return true; } catch (e) { toast(e.message, true); return false; } };
   const ymd = (t) => { const x = new Date(t * 1000); return `${x.getFullYear()} 年 ${x.getMonth() + 1} 月 ${x.getDate()} 日`; };
   const albumName = (id) => (d.albums.find((a) => a.id === id) || {}).name || "";
-  const SRC = { upload: "后台和手机传的", folder: "网关上的文件夹", device: "设备上收来的" };
+  const SRC = { upload: "后台和手机传的", folder: "网关上的文件夹", nas: "NAS / Immich", device: "设备上收来的" };
   const STYLE = { corner: ["照片 + 角落时钟", "corner"], photo: ["只放照片", "photo"], clock: ["时钟和天气", "clock"], big: ["大时钟", "clock"], flip: ["翻页时钟", "clock"], black: ["纯黑（关背光）", "moon"] };
   const SOURCE = { hub: "家庭相册（网关）", local: "只放这台的照片", none: "不放照片" };
   const shown = () => d.photos.filter((p) => st.filter === "all" || (st.filter === "otd" ? p.otd : p.albums.includes(st.filter)));
@@ -49,10 +49,30 @@ async function renderAlbum(root) {
           ${F.error ? `<small style="color:var(--err)">${esc(F.error)}</small>` : ""}
           <span class="al-folder"><input class="in mono" id="al-path" value="${esc(F.path || "")}" placeholder="/mnt/nas/photos"><button class="btn sm" id="al-path-save">保存</button>${F.path ? `<button class="btn sm" id="al-scan" ${F.scanning ? "disabled" : ""}>现在看一遍</button>` : ""}</span></span>
         <span class="sv-acts">${F.path ? `<label class="switch" style="margin:0" title="${F.on ? "不读了" : "读这个文件夹"}"><input type="checkbox" id="al-folder-on" ${F.on ? "checked" : ""}></label>` : ""}</span></div>
+      ${nasHtml()}
       ${d.devices.map((x) => `<div class="sv-row" style="grid-template-columns:28px minmax(0,1fr) auto">${rowIco("dev", x.local ? "ok" : "none")}
         <span class="sv-name"><b>${esc(x.name)} 上已有的照片</b><small>${x.local == null ? "这台还没跟网关同步过相册（要客户端 0.1.691 以上）" : `${x.local} 张（以前用手机传、拍的、U 盘导的）`}${x.collecting ? " · 下次同步时传上来" : ""}</small></span>
         <span class="sv-acts">${x.local ? `<button class="btn sm ${x.collecting ? "" : "primary"}" data-collect="${esc(x.id)}" ${x.collecting ? "disabled" : ""}>${x.collecting ? "等设备传" : "收进相册"}</button>` : ""}</span></div>`).join("")}
-      <p class="muted small" style="margin:10px 0 0">飞牛相册没有公开接口（和飞牛音乐一样要用网页里的密钥签名），所以用「网关上的文件夹」读挂好的共享文件夹。照片只在家里的网络里，不做人脸识别。</p></div>`;
+      <p class="muted small" style="margin:10px 0 0">飞牛相册没有公开接口（和飞牛音乐一样要用网页里的密钥签名），用「NAS / Immich」里的 SMB 或 WebDAV 直接读放照片的共享文件夹就行。照片只在家里的网络里，不做人脸识别。</p></div>`;
+  }
+  // NAS 的 SMB / WebDAV 文件夹、Immich 的一个相册（album_remote.py；想法来自 fubin0478/thinksmart-view 的电子相框）
+  function nasHtml() {
+    const N = d.nas || {}, kind = st.nasKind || N.kind || "smb", saved = N.kind === kind;
+    const dot = !N.kind ? "none" : N.error ? "bad" : N.on ? "ok" : "";
+    const ph = { smb: "smb://192.168.1.10/photo", webdav: "http://192.168.1.10:5005/photo", immich: "http://192.168.1.10:2283" }[kind];
+    const keyPh = saved && N.has_password ? "已保存，不改就空着" : kind === "immich" ? "Immich 的 API Key" : "密码（没有就空着）";
+    const status = N.kind ? `${{ smb: "SMB", webdav: "WebDAV", immich: "Immich" }[N.kind]} · ${N.count || 0} 张 · ${N.scanning ? `正在同步 ${d.folder.done || 0}/${d.folder.total || 0}…` : N.scanned ? "每小时同步一次" : "还没同步过"}` : "不用挂载：直接读 NAS 的共享文件夹（子文件夹名当相册名，最多看 4 层），或者跟随 Immich 的一个相册";
+    const albums = st.immich || (N.album ? [{ id: N.album, name: "已选的相册", count: "" }] : []);
+    return `<div class="sv-row" style="grid-template-columns:28px minmax(0,1fr) auto">${rowIco("albums", dot)}
+        <span class="sv-name"><b>NAS / Immich</b><small>${esc(status)}</small>
+          ${N.error ? `<small style="color:var(--err)">${esc(N.error)}</small>` : N.note ? `<small style="color:var(--warn)">${esc(N.note)}</small>` : ""}
+          <span class="seg" style="margin:8px 0 6px">${[["smb", "SMB"], ["webdav", "WebDAV"], ["immich", "Immich"]].map(([v, n]) => `<button type="button" class="${v === kind ? "on" : ""}" data-nas-kind="${v}">${n}</button>`).join("")}</span>
+          <span class="al-folder"><input class="in mono" id="al-nas-url" value="${esc(saved ? N.url || "" : "")}" placeholder="${ph}"></span>
+          <span class="al-folder" style="margin-top:6px">${kind !== "immich" ? `<input class="in" id="al-nas-user" value="${esc(saved ? N.user || "" : "")}" placeholder="账号（没有就空着）" autocomplete="off">` : ""}
+            <input class="in" id="al-nas-key" type="password" placeholder="${keyPh}" autocomplete="new-password"></span>
+          ${kind === "immich" ? `<span class="al-folder" style="margin-top:6px"><select class="in" id="al-nas-album"><option value="">选一个相册…</option>${albums.map((a) => `<option value="${esc(a.id)}" ${a.id === N.album ? "selected" : ""}>${esc(a.name)}${a.count !== "" ? ` · ${a.count} 张` : ""}</option>`).join("")}</select><button class="btn sm" id="al-nas-read">读相册</button></span>` : ""}
+          <span class="al-folder" style="margin-top:6px"><button class="btn sm primary" id="al-nas-save">保存并同步</button>${N.kind && saved ? `<button class="btn sm" id="al-nas-scan" ${N.scanning ? "disabled" : ""}>现在同步</button>` : ""}</span></span>
+        <span class="sv-acts">${N.kind ? `<label class="switch" style="margin:0" title="${N.on ? "不同步了" : "同步"}"><input type="checkbox" id="al-nas-on" ${N.on ? "checked" : ""}></label>` : ""}</span></div>`;
   }
   function saverHtml() {
     if (!d.devices.length) return `<div class="card panel sv-sec" data-tab="saver"><div class="sv-head"><b>屏保</b></div><p class="muted small">还没有设备连过网关。</p></div>`;
@@ -76,7 +96,7 @@ async function renderAlbum(root) {
     ${photosHtml()}${albumsHtml()}${sourcesHtml()}${saverHtml()}`;
     bind();
     tabify(root, [{ id: "photos", label: "照片", icon: "image", count: d.photos.length || "", def: true }, { id: "albums", label: "相册", icon: "albums", count: d.albums.length || "" },
-      { id: "sources", label: "来源", icon: "upload", badge: d.folder.error ? 1 : "", bad: !!d.folder.error }, { id: "saver", label: "屏保", icon: "monitor", count: d.devices.length || "" }]);
+      { id: "sources", label: "来源", icon: "upload", badge: d.folder.error || (d.nas && d.nas.error) ? 1 : "", bad: !!(d.folder.error || (d.nas && d.nas.error)) }, { id: "saver", label: "屏保", icon: "monitor", count: d.devices.length || "" }]);
   }
   async function upload(files) {
     files = [...files].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp)$/i.test(f.name));
@@ -116,6 +136,19 @@ async function renderAlbum(root) {
     if ($("al-path-save")) $("al-path-save").onclick = (e) => busy(e.target, () => save({ op: "folder", path: $("al-path").value.trim(), on: true }, "保存好了：马上去看一遍"));
     if ($("al-folder-on")) $("al-folder-on").onchange = (e) => save({ op: "folder", on: e.target.checked }, e.target.checked ? "打开了" : "不读这个文件夹了");
     if ($("al-scan")) $("al-scan").onclick = () => save({ op: "scan" }, "开始看了");
+    root.querySelectorAll("[data-nas-kind]").forEach((b) => (b.onclick = () => { st.nasKind = b.dataset.nasKind; st.immich = null; draw(); }));
+    const nasForm = () => {
+      const kind = st.nasKind || (d.nas || {}).kind || "smb";
+      return { kind, url: $("al-nas-url").value.trim(), user: $("al-nas-user") ? $("al-nas-user").value.trim() : "",
+               password: $("al-nas-key").value, album: $("al-nas-album") ? $("al-nas-album").value : "" };
+    };
+    if ($("al-nas-read")) $("al-nas-read").onclick = (e) => busy(e.target, async () => {
+      try { const f = nasForm(); const r = await api("album/immich-albums", { url: f.url, password: f.password }); st.immich = r.albums; draw(); toast(r.albums.length ? `有 ${r.albums.length} 个相册：挑一个` : "Immich 里还没有相册"); }
+      catch (err) { toast(err.message, true); }
+    });
+    if ($("al-nas-save")) $("al-nas-save").onclick = (e) => busy(e.target, async () => { if (await save({ op: "nas", ...nasForm(), on: true }, "保存好了：开始同步")) st.nasKind = null; });
+    if ($("al-nas-scan")) $("al-nas-scan").onclick = () => save({ op: "scan" }, "开始同步了");
+    if ($("al-nas-on")) $("al-nas-on").onchange = (e) => save({ op: "nas", on: e.target.checked }, e.target.checked ? "打开了" : "不同步了");
     root.querySelectorAll("[data-collect]").forEach((b) => (b.onclick = () => save({ op: "collect", device: b.dataset.collect }, "好：设备下次同步时（10 分钟内）传上来")));
     root.querySelectorAll("[data-unhide]").forEach((b) => (b.onclick = () => save({ op: "unhide", device: b.dataset.unhide }, "都恢复了")));
     root.querySelectorAll("[data-set]").forEach((b) => (b.onclick = () => {
@@ -128,7 +161,7 @@ async function renderAlbum(root) {
       if (!id) cur = null; else cur = cur.includes(id) ? cur.filter((y) => y !== id) : [...cur, id];
       save({ op: "device", device: x.id, albums: cur && cur.length ? cur : null }, "改好了");
     }));
-    if (d.folder.scanning) { clearTimeout(page.timer); page.timer = setTimeout(async () => { if (page.name !== "album") return; d = await api("album"); draw(); }, 3000); }
+    if (d.folder.scanning || (d.nas && d.nas.scanning)) { clearTimeout(page.timer); page.timer = setTimeout(async () => { if (page.name !== "album") return; d = await api("album"); draw(); }, 3000); }
   }
   draw();
 }

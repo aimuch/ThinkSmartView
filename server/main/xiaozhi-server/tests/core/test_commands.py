@@ -152,3 +152,86 @@ def test_weather_and_device_status_answer_without_the_model(monkeypatch):
         assert loop.run_until_complete(command_exec._weather("d1", 1, "明天会下雨吗")).endswith("下雨的可能80%，记得带伞。")
     finally:
         loop.close()
+
+
+def test_spoken_questions_are_answered_and_look_alikes_are_not():
+    """口语的问法（来自 fubin0478/thinksmart-view）：只读的才直接答。"""
+    for text, rule, steps in [("闹铃啥时候响", "cancel", "alarms_on"), ("下一个闹钟是几点", "cancel", "alarms_on"),
+                              ("明儿有没有闹钟", "cancel", "alarms_on"), ("我想知道现在音量是多少", "volume", "read"), ("闹钟的音量是多少", "volume", "read"),
+                              ("屏幕亮度多少", "screen", "read"), ("番茄钟还剩多久", "cancel", "read"), ("倒计时还有几分钟", "cancel", "list"),
+                              ("这首歌叫什么名字", "music", "music"), ("现在放的歌是谁唱的", "music", "music")]:
+        p = plan(text)
+        assert p and (p.rule, p.steps) == (rule, steps), text
+    for text, item in [("今儿个最高多少度", "high"), ("今天最低温度是多少", "low"), ("外头湿度多大", "humidity"), ("空气质量怎么样", "air"),
+                       ("太阳几点落山", "sunset"), ("今天日出是几点", "sunrise"), ("这会儿外面几度", "now")]:
+        p = plan(text)
+        assert p and p.note == "weather" and p.args["item"] == item, text
+    assert plan("今儿个几号").reply == "今天是 11 月 14 日，星期六"
+    assert plan("请告诉我现在几点了").reply == "现在是 20:30"
+    assert plan("外头冷不冷").note == "weather"
+    assert plan("这台机器有多热").tool == "self.device.performance"
+    for text in ("今天最高多少", "手机的ip是多少", "泰山几点日出", "北京今天最高多少度", "倒计时一共多久", "明天最高多少度",
+                 "闹钟音量调大一点", "这首歌好听吗", "别告诉我现在几点"):
+        assert plan(text) is None, text
+
+
+def test_spoken_rewording_never_acts():
+    """换了说法以后落到会动手的口令上：不算。"""
+    assert cm._spoken("说说取消所有闹钟", NOW) is None
+    assert cm._spoken("瞧瞧静音", NOW) is None
+    p = plan("打开潮汐")
+    assert p.args == {"page": "tools.tide"} and "tools.tide" in cm.PAGE_IDS
+
+
+class Tools:
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    async def __call__(self, conn, client, tool, args):
+        self.calls.append((tool, args))
+        return self.answers[tool]
+
+
+def said(monkeypatch, text, answers):
+    monkeypatch.setattr(command_exec, "_call", Tools(answers))
+    p = plan(text)
+    return asyncio.run(command_exec.STEPS[p.steps](None, None, p, "d1"))
+
+
+def test_alarm_questions_read_the_list(monkeypatch):
+    daily = {"id": 1, "type": "alarm", "when": "明天（11月15日 星期日）07:00", "repeat": "每天"}
+    once = {"id": 2, "type": "alarm", "when": "明天（11月15日 星期日）08:30", "label": "开会"}
+    ask = lambda text, items: said(monkeypatch, text, {"self.alarm.list": {"items": items}})
+    assert ask("明天有没有闹钟", [daily, once]) == "明天有 2 个闹钟：07:00、08:30"
+    assert ask("今天有闹钟没", [daily]) == "今天没有要响的闹钟了"
+    assert ask("下次闹钟几点", [once]) == "下一个闹钟是明天08:30，开会"
+    assert ask("闹铃什么时候响", []) == "现在没有闹钟"
+    # 每天响的今天还没响：列表里只有今天那次，不能说明天没有
+    assert ask("明天有没有闹钟", [{**daily, "when": "今天（11月14日 星期六）22:00"}]) is None
+
+
+def test_reads_say_the_number(monkeypatch):
+    assert said(monkeypatch, "音量多大", {"self.audio_speaker.get_volume": {"volume": 45}}) == "现在音量 45"
+    assert said(monkeypatch, "闹钟音量多少", {"self.alarm.get_volume": {"volume": 70}}) == "闹钟音量 70"
+    assert said(monkeypatch, "屏幕有多亮", {"self.screen.get_brightness": {"level": 30, "dimmed": False}}) == "屏幕亮度 30"
+    assert said(monkeypatch, "番茄钟还剩多久", {"self.focus.control": {"phase": "focus", "minutes_left": 12}}) == "专注还剩 12 分钟"
+    assert said(monkeypatch, "专注还剩多久", {"self.focus.control": {"phase": None, "minutes_left": None}}) == "现在没在专注计时"
+
+
+def test_one_weather_item(monkeypatch):
+    from core.utils import device_homes, open_meteo
+
+    fc = {"current": {"time": "2026-11-14T20:00", "temperature_2m": 9.6, "relative_humidity_2m": 61, "weather_code": 0},
+          "daily": {"time": ["2026-11-14"], "temperature_2m_max": [14.4], "temperature_2m_min": [5.2], "weather_code": [0],
+                    "sunrise": ["2026-11-14T06:51"], "sunset": ["2026-11-14T17:02"]}}
+
+    async def fetch(*a, **k):
+        return {"name": "家"}, fc, {"current": {"pm2_5": 20}}
+    monkeypatch.setattr(device_homes, "get", lambda d: {"name": "家", "latitude": 1, "longitude": 2})
+    monkeypatch.setattr(open_meteo, "fetch", fetch)
+    monkeypatch.setattr(open_meteo, "fetch_detail", fetch)
+    ask = lambda item: asyncio.run(command_exec._weather("d1", 0, "", item))
+    assert ask("high") == "今天最高 14 度。" and ask("low") == "今天最低 5 度。"
+    assert ask("humidity") == "现在外面湿度 61%。" and ask("sunset") == "今天日落是 17:02。" and ask("sunrise") == "今天日出是 06:51。"
+    assert ask("air").startswith("现在空气") and "PM2.5 是 20" in ask("air")
+    assert "现在10度" in ask("now")

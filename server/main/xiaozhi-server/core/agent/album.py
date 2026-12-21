@@ -1,7 +1,8 @@
 """[xiaozhi-hub] 家庭相册（设计画布第 66 块）：全家一份放在网关上，每台设备的待机页挑着放。
 
-照片从三处来：后台上传（拖进去、手机打开后台传）、网关上的一个文件夹（NAS 共享文件夹挂到网关上，子文件夹名当相册名），
-设备上原来存的照片（后台点「收进相册」，设备下次同步时传上来）。
+照片从四处来：后台上传（拖进去、手机打开后台传）、网关上的一个文件夹（NAS 共享文件夹挂到网关上，子文件夹名当相册名），
+设备上原来存的照片（后台点「收进相册」，设备下次同步时传上来），NAS 的 SMB / WebDAV 文件夹或 Immich 的一个相册
+（album_remote.py，不用挂载；想法来自 fubin0478/thinksmart-view 的电子相框）。HEIC 用 libheif 的 heif-thumbnailer 转。
 
 存法：data/album/p/<id>.jpg 长边 2560（原图不留），t/<id>.jpg 长边 480 当缩略图，d/<id>.jpg 长边 1280 发给设备（用到时才做）。
 缩放用 ffmpeg（网关的 venv 里没有 Pillow；ffmpeg 会按 EXIF 的方向转正）；拍摄时间自己从 JPEG 的 EXIF 里读。
@@ -23,13 +24,14 @@ from datetime import date, datetime
 
 from config.config_loader import get_project_dir
 from config.logger import setup_logging
+from core.agent import album_remote
 from core.utils.atomic_file import write_json
 
 TAG = __name__
 logger = setup_logging()
 
 SIZES = {"t": 480, "d": 1280, "p": 2560}
-EXTS = (".jpg", ".jpeg", ".png", ".webp")
+EXTS = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")
 MAX_UPLOAD = 40 * 1024 * 1024
 MAX_PHOTOS = 5000            # 全部照片最多这么多（文件夹里更多的取最新的）
 DEVICE_MAX = 300             # 一台设备最多缓存这么多
@@ -65,6 +67,9 @@ def load() -> dict:
     d.setdefault("photos", {})
     d.setdefault("albums", [])
     d.setdefault("folder", {"path": "", "on": False, "scanned": 0, "error": ""})
+    # NAS / Immich（album_remote.py）：kind smb|webdav|immich；password 是 SMB、WebDAV 的密码或 Immich 的 API Key
+    d.setdefault("nas", {"kind": "", "url": "", "user": "", "password": "", "album": "", "on": False, "scanned": 0,
+                         "error": "", "note": ""})
     d.setdefault("devices", {})
     d.setdefault("hidden", {})
     d.setdefault("local", {})      # 设备上报的本机照片张数 {device: {"count", "at"}}
@@ -74,7 +79,7 @@ def load() -> dict:
 
 def save(d: dict):
     with _lock:
-        write_json(_path(), d, ensure_ascii=False, indent=1)
+        write_json(_path(), d, 0o600, ensure_ascii=False, indent=1)   # 里面有 NAS 的密码 / Immich 的 Key
 
 
 class AlbumError(Exception):
@@ -153,7 +158,7 @@ def _ffmpeg(src: str, dst: str, long_side: int):
     if r.returncode or not os.path.isfile(tmp) or not os.path.getsize(tmp):
         if os.path.exists(tmp):
             os.remove(tmp)
-        raise AlbumError("转不了这张（不是照片，或者格式不认识；HEIC 先在手机上存成 JPEG）")
+        raise AlbumError("转不了这张（不是照片，或者格式不认识）")
     os.replace(tmp, dst)
 
 
@@ -195,8 +200,9 @@ def image(pid: str, kind: str = "d") -> str:
     return path
 
 
-def _import(src: str, source: str, name: str, key: str, albums=None, d: dict = None) -> dict:
-    """把一张照片收进来（缩到长边 2560、做缩略图）；key 一样的算同一张，不重复收。返回这张的记录。"""
+def _import(src: str, source: str, name: str, key: str, albums=None, d: dict = None, taken=None) -> dict:
+    """把一张照片收进来（缩到长边 2560、做缩略图）；key 一样的算同一张，不重复收。返回这张的记录。
+    HEIC 先用 heif-thumbnailer 转成 PNG（拍摄时间从它的 EXIF 读）；taken：读不到 EXIF 时用的拍摄时间（Immich 给的）。"""
     pid = hashlib.sha1(key.encode()).hexdigest()[:12]
     d = d if d is not None else load()
     if pid in d["photos"]:
@@ -205,13 +211,29 @@ def _import(src: str, source: str, name: str, key: str, albums=None, d: dict = N
     for k in ("p", "t"):
         os.makedirs(os.path.join(root, k), exist_ok=True)
     big = os.path.join(root, "p", pid + ".jpg")
-    _ffmpeg(src, big, SIZES["p"])
+    shown, heif = src, False
+    try:
+        with open(src, "rb") as f:
+            heif = album_remote.is_heif(f.read(64))
+    except OSError:
+        pass
+    if heif:
+        try:
+            shown = album_remote.heic_to_png(src)
+        except album_remote.RemoteError as e:
+            raise AlbumError(str(e)) from e
+        taken = _parse_tiff(album_remote.heif_exif(src)) or taken
+    try:
+        _ffmpeg(shown, big, SIZES["p"])
+    finally:
+        if shown != src and os.path.exists(shown):
+            os.remove(shown)
     try:
         _ffmpeg(big, os.path.join(root, "t", pid + ".jpg"), SIZES["t"])
     except AlbumError:
         pass
     w, h = _size(big)
-    rec = {"id": pid, "name": name[:80], "taken": exif_taken(src), "added": int(time.time()), "w": w, "h": h,
+    rec = {"id": pid, "name": name[:80], "taken": taken if heif else (exif_taken(src) or taken), "added": int(time.time()), "w": w, "h": h,
            "source": source, "albums": list(albums or []), "key": key}
     d["photos"][pid] = rec
     return rec
@@ -295,7 +317,7 @@ def apply(body: dict) -> dict:
                 p = d["photos"].pop(pid, None)
                 if p:
                     _remove_files(pid)
-                    if p.get("source") == "folder":   # 文件夹里的照片删了下次扫描还会回来：记下不要
+                    if p.get("source") in ("folder", "nas"):   # 文件夹、NAS 里的照片删了下次扫描还会回来：记下不要
                         d.setdefault("skip", []).append(p.get("key"))
         elif op == "folder":
             path = str(body.get("path", d["folder"].get("path", "")) or "").strip()
@@ -306,6 +328,8 @@ def apply(body: dict) -> dict:
             d["folder"].update({"path": path, "on": bool(body.get("on", True)) and bool(path), "error": ""})
             if path != d["folder"].get("scanned_path"):
                 d["folder"]["scanned"] = 0
+        elif op == "nas":
+            _set_nas(d, body)
         elif op == "device":
             dev = str(body.get("device") or "")
             if not dev:
@@ -320,9 +344,44 @@ def apply(body: dict) -> dict:
         elif op != "scan":
             raise AlbumError("不认识的操作")
         save(d)
-    if op in ("folder", "scan"):
+    if op in ("folder", "scan", "nas"):
         start_scan(force=True)
     return view()
+
+
+def _set_nas(d: dict, body: dict):
+    """后台改 NAS / Immich：{"kind", "url", "user", "password"（空着：不改原来的）, "album", "on"}；只给 on：开关。"""
+    old = d["nas"]
+    if set(body) <= {"op", "on"}:
+        if body.get("on") and not old.get("kind"):
+            raise AlbumError("先填好 NAS 的地址")
+        old["on"] = bool(body.get("on"))
+        return
+    cfg = {**old, **{k: body[k] for k in ("kind", "url", "user", "password", "album") if k in body}}
+    if not body.get("password") and body.get("kind") == old.get("kind"):
+        cfg["password"] = old.get("password", "")      # 没重填密码：留着原来的
+    try:
+        cfg = album_remote.normalize(cfg)
+    except album_remote.RemoteError as e:
+        raise AlbumError(str(e)) from e
+    changed = any(cfg[k] != old.get(k) for k in ("kind", "url", "user", "password", "album"))
+    old.update(cfg, on=bool(body.get("on", True)), error="")
+    if changed:
+        old.update(scanned=0, note="")
+
+
+def immich_albums(body: dict) -> list:
+    """后台「读相册」：用填的地址和 Key（没重填 Key 用存着的）列出 Immich 里的相册。"""
+    old = load()["nas"]
+    cfg = {"kind": "immich", "url": body.get("url") or old.get("url"), "user": "",
+           "password": body.get("password") or (old.get("password") if old.get("kind") == "immich" else ""), "album": ""}
+    try:
+        cfg = album_remote.normalize(cfg)
+        if not cfg["password"]:
+            raise album_remote.RemoteError("要填 Immich 的 API Key（Immich 网页：账号设置 → API 密钥）")
+        return album_remote.immich_albums(cfg)
+    except album_remote.RemoteError as e:
+        raise AlbumError(str(e)) from e
 
 
 # ---------------------------------------------------------------- 网关上的文件夹
@@ -395,14 +454,98 @@ def scan_folder():
         _scan["running"] = False
 
 
-def start_scan(force: bool = False):
-    folder = load()["folder"]
-    if _scan["running"] or not folder.get("on") or not folder.get("path"):
+FETCH_GIVE_UP = 5     # NAS 上连着这么多张取不下来（一张也没成）：这次不取了，下次再来
+
+
+def scan_nas():
+    """NAS / Immich：新照片取下来收进相册（子文件夹名、Immich 相册名当相册名），那边没了的去掉（列全了才删）。"""
+    cfg = dict(load()["nas"])
+    if not cfg.get("on") or not cfg.get("kind"):
         return
-    if not force and time.time() - (folder.get("scanned") or 0) < SCAN_EVERY:
+    tmp = os.path.join(_root(), "tmp")
+    os.makedirs(tmp, exist_ok=True)
+    added = failed = 0
+    note = ""
+    try:
+        lst = album_remote.listing(cfg)
+        items = sorted(lst.items, key=lambda x: -x.mtime)[:MAX_PHOTOS]
+        _scan.update(total=len(items), done=0)
+        skip = set(load().get("skip") or [])
+        for it in items:
+            _scan["done"] += 1
+            if it.key in skip:
+                continue
+            with _lock:
+                d = load()
+                if any(p.get("key") == it.key for p in d["photos"].values()):
+                    continue
+                if len(d["photos"]) >= MAX_PHOTOS:
+                    note = f"相册满了（最多 {MAX_PHOTOS} 张），后面的没取"
+                    break
+            dst = os.path.join(tmp, hashlib.sha1(it.key.encode()).hexdigest()[:12])
+            try:
+                path = album_remote.fetch(cfg, it, dst)       # 网络：不拿着锁
+                with _lock:
+                    d = load()
+                    albums = [_ensure_album(d, it.album)] if it.album else []
+                    _import(path, "nas", it.name, it.key, albums, d=d, taken=int(it.mtime) or None)
+                    save(d)
+                added += 1
+                failed = 0
+            except (album_remote.RemoteError, AlbumError) as e:
+                failed += 1
+                logger.bind(tag=TAG).info(f"相册跳过 NAS 上的 {it.name}：{e}")
+                if failed >= FETCH_GIVE_UP and not added:
+                    raise album_remote.RemoteError(f"取不下来：{e}")
+            finally:
+                for f in (dst, dst + ".png"):
+                    if os.path.exists(f):
+                        os.remove(f)
+        keys = {it.key for it in lst.items}
+        with _lock:
+            d = load()
+            if lst.complete:                       # 没列全（超时、目录太多）不删，免得误删
+                for pid in [pid for pid, p in d["photos"].items() if p.get("source") == "nas" and p.get("key") not in keys]:
+                    d["photos"].pop(pid, None)
+                    _remove_files(pid)
+            else:
+                note = note or "NAS 上的文件夹太多，这次只看了一部分（子文件夹最多看 4 层、500 个）"
+            d["nas"].update(scanned=int(time.time()), error="", note=note)
+            save(d)
+    except album_remote.RemoteError as e:
+        with _lock:
+            d = load()
+            d["nas"].update(scanned=int(time.time()), error=str(e))
+            save(d)
+
+
+def _scan_all(folder_due: bool, nas_due: bool):
+    try:
+        if folder_due:
+            _scan["running"] = True
+            scan_folder()
+        if nas_due:
+            _scan["running"] = True
+            try:
+                scan_nas()
+            finally:
+                _scan["running"] = False
+    finally:
+        _scan["running"] = False
+
+
+def start_scan(force: bool = False):
+    d = load()
+    folder, nas = d["folder"], d["nas"]
+    if _scan["running"]:
+        return
+    now = time.time()
+    folder_due = bool(folder.get("on") and folder.get("path")) and (force or now - (folder.get("scanned") or 0) >= SCAN_EVERY)
+    nas_due = bool(nas.get("on") and nas.get("kind")) and (force or now - (nas.get("scanned") or 0) >= SCAN_EVERY)
+    if not (folder_due or nas_due):
         return
     _scan["running"] = True
-    threading.Thread(target=scan_folder, name="album-scan", daemon=True).start()
+    threading.Thread(target=_scan_all, args=(folder_due, nas_due), name="album-scan", daemon=True).start()
 
 
 # ---------------------------------------------------------------- 设备
@@ -537,6 +680,8 @@ def view(device_names: dict = None) -> dict:
         "albums": [{**a, "count": counts.get(a["id"], 0)} for a in d["albums"]],
         "folder": {**{k: v for k, v in d["folder"].items() if k != "scanned_path"}, "scanning": _scan["running"],
                    "done": _scan["done"], "total": _scan["total"], "count": by_source.get("folder", 0)},
+        "nas": {**{k: v for k, v in d["nas"].items() if k != "password"}, "has_password": bool(d["nas"].get("password")),
+                "scanning": _scan["running"], "count": by_source.get("nas", 0)},
         "sources": by_source,
         "devices": [{"id": x, "name": names.get(x, x), "settings": device_settings(x, d), "hidden": len(d["hidden"].get(x) or []),
                      "local": (d["local"].get(x) or {}).get("count"), "collecting": x in d["collect"]} for x in devs],

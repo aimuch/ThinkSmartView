@@ -352,9 +352,35 @@ BRACKETS = re.compile(r"[（(【\[《<].*?[)）】\]》>]")
 NOISE = re.compile(r"[\s\-_·•.,，。!！?？、:：;；'\"“”‘’~～]+")
 
 
+_T2S = None
+
+
+def _cjk_variant(q: str) -> str:
+    """搜不到时换个写法：简体换繁体、繁体换简体（上游的 query_cjk_fallback）；没区别返回 ""。"""
+    try:
+        from core.agent import nasmusic  # noqa: F401  (sys.path)
+        import thinksmart_subsonic as ss
+        return ss.query_cjk_fallback(q)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _t2s_table():
+    """繁体 → 简体的对照表（上游 fubin0478/thinksmart-view 的 thinksmart_subsonic 里那份常用字表）：繁体歌名、歌手也对得上。"""
+    global _T2S
+    if _T2S is None:
+        try:
+            from core.agent import nasmusic  # noqa: F401  (sys.path)
+            import thinksmart_subsonic as ss
+            _T2S = ss._CJK_T2S_TABLE
+        except Exception:  # noqa: BLE001 —— 表拿不到就不转，照旧比
+            _T2S = {}
+    return _T2S
+
+
 def norm(s: str) -> str:
-    """比较用：去括号里的（「(儿歌版)」）、标点空格、开头的曲目号，转小写。"""
-    s = BRACKETS.sub("", str(s or ""))
+    """比较用：去括号里的（「(儿歌版)」）、标点空格、开头的曲目号，繁体转简体，转小写。"""
+    s = BRACKETS.sub("", str(s or "")).translate(_t2s_table())
     s = re.sub(r"^\s*\d{1,3}\s*[-_.、 ]\s*", "", s)
     return NOISE.sub("", s).lower()
 
@@ -542,6 +568,10 @@ class Navidrome(Source):
 
     async def search(self, q, n=20):
         r = (await self.call("search3", query=q, songCount=n, albumCount=8, artistCount=5)).get("searchResult3") or {}
+        if not any(r.get(k) for k in ("song", "album", "artist")):
+            alt = await asyncio.to_thread(_cjk_variant, q)          # 一首也没有：换成繁体（或简体）再搜一次
+            if alt:
+                r = (await self.call("search3", query=alt, songCount=n, albumCount=8, artistCount=5)).get("searchResult3") or {}
         return {"songs": [self._song(x) for x in r.get("song") or []],
                 "albums": [self._album(x) for x in r.get("album") or []],
                 "artists": [{"id": f"n.{x.get('id')}", "type": "artist", "name": str(x.get("name") or ""),

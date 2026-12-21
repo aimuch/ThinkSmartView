@@ -53,11 +53,16 @@ async function renderMedia(root) {
   }
   // QQ 音乐（来自 fubin0478/thinksmart-view）：手机 QQ 扫码登录，绿钻能听会员歌和无损；非官方接口，账号有被限制的风险
   function qqCard() {
-    const x = d.qq || {}, st = nav.qqStatus;
-    return `<div class="md-src"><div class="sv-head">${rowIco("music", x.on ? "ok" : "none")}<b>QQ 音乐</b><span class="muted small">说歌名就能放</span>
-        <span class="sv-acts"><button class="btn sm" id="qq-login">${st && st.nickname ? "换个账号" : "扫码登录"}</button>${st && st.nickname ? '<button class="btn sm" id="qq-logout">退出</button>' : ""}
+    const x = d.qq || {}, st = nav.qqStatus, h = (st && st.health) || {};
+    // 登录到期（上游模块的 login_health 算的）：快到期提醒还剩几天，过期了换成「重新扫码」；会员歌和无损要登录有效才能放
+    const expired = !!(st && st.nickname) && h.state === "expired", soon = h.state === "soon";
+    const who = st ? (!st.nickname ? "没登录：只能放免费的歌"
+      : expired ? `<span style="color:var(--err)">${esc(st.nickname)} 的登录过期了：重新扫码才能放会员歌</span>`
+      : `已登录：${esc(st.nickname)}${h.deadline_text ? ` · <span${soon ? ' style="color:var(--warn)"' : ""}>${esc(h.deadline_text)}到期${soon && h.days_left != null ? `，还剩 ${h.days_left} 天，到期前重新扫一次` : ""}</span>` : ""}`) : "读取中…";
+    return `<div class="md-src"><div class="sv-head">${rowIco("music", !x.on ? "none" : expired ? "bad" : soon ? "warn" : "ok")}<b>QQ 音乐</b><span class="muted small">说歌名就能放</span>
+        <span class="sv-acts"><button class="btn sm${expired ? " primary" : ""}" id="qq-login">${expired ? "重新扫码" : st && st.nickname ? "换个账号" : "扫码登录"}</button>${st && st.nickname ? '<button class="btn sm" id="qq-logout">退出</button>' : ""}
         <label class="switch" style="margin:0"><input type="checkbox" data-src-on="qq" ${x.on ? "checked" : ""}></label></span></div>
-      <div class="md-line"><span>${st ? (st.nickname ? `已登录：${esc(st.nickname)}` : "没登录：只能放免费的歌") : "读取中…"}</span><span class="sv-st">不是官方接口，账号有被限制的风险</span></div>
+      <div class="md-line"><span>${who}</span><span class="sv-st">不是官方接口，账号有被限制的风险</span></div>
       <div id="qq-qr"></div></div>`;
   }
   async function qqStatus() { try { nav.qqStatus = await api("media/qq", { action: "status" }); } catch (e) { nav.qqStatus = { nickname: "" }; } draw(); }

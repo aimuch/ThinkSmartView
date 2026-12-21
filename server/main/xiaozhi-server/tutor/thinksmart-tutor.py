@@ -50,6 +50,8 @@ import ipaddress
 import aiohttp
 from aiohttp import web
 from thinksmart_http import accepts_gzip, etag_matches
+sys.path.append(str(Path(__file__).resolve().parent.parent))   # 小麦：网关的 core/ 在上一级
+from core.utils.chat_params import prepare_chat
 if '/usr/lib/python3/dist-packages' not in sys.path:
     sys.path.append('/usr/lib/python3/dist-packages')
 try:
@@ -14048,7 +14050,7 @@ class TutorEngine:
             try:
                 async with self.http.post(
                     tv1 + '/chat/completions',
-                    json=body,
+                    json=prepare_chat(body),
                     headers={'Authorization': f'Bearer {tkey}', 'User-Agent': 'ThinkSmartTutor/1.0'},
                     timeout=aiohttp.ClientTimeout(total=per_try, sock_connect=6),
                 ) as resp:
@@ -15323,7 +15325,7 @@ class TutorEngine:
                     first_content_deadline = now_mono + max(first_tok_limit, first_content_limit)
                     async with self.http.post(
                         tv1 + '/chat/completions',
-                        json=payload,
+                        json=prepare_chat(payload),
                         headers={'Authorization': f'Bearer {tkey}', 'User-Agent': 'ThinkSmartTutor/1.0'},
                         timeout=aiohttp.ClientTimeout(total=t_cfg['http_total_s'], sock_connect=6, sock_read=t_cfg['sock_read_s']),
                     ) as resp:
@@ -15502,10 +15504,10 @@ class TutorEngine:
                             buf = ''
                             async with self.http.post(
                                 fb_v1 + '/chat/completions',
-                                json={'model': m_fb, 'stream': True, 'temperature': 0.2, **eff_fb_ex, 'messages': [
+                                json=prepare_chat({'model': m_fb, 'stream': True, 'temperature': 0.2, **eff_fb_ex, 'messages': [
                                     {'role': 'system', 'content': fb_sys},
                                     {'role': 'user', 'content': fb_prompt},
-                                ]},
+                                ]}),
                                 headers={'Authorization': f'Bearer {fb_key}', 'User-Agent': 'ThinkSmartTutor/1.0'},
                                 timeout=aiohttp.ClientTimeout(total=fb_t['ocr_fallback_s'], sock_connect=6, sock_read=fb_t['sock_read_s']),
                             ) as resp_fb:

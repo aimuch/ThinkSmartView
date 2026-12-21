@@ -114,6 +114,12 @@ button.fm-row[aria-pressed=true]>.gx {color:var(--accent)}
 .fm-heading,.fm-detail summary {font-size:14px;font-weight:600}
 .fm-heading .gx,.fm-detail summary .gx {color:var(--accent)}
 .fm-heading small {font-size:11px;color:var(--muted);margin-left:auto;font-weight:400}
+.fm-live .fl-row {display:grid;grid-template-columns:64px minmax(0,1fr) 30px;align-items:center;gap:10px;margin-top:12px;font-size:12px;color:var(--muted)}
+.fm-live .fl-row span {display:flex;align-items:center;gap:6px}
+.fm-live .fl-row .gx {width:15px;height:15px;color:var(--accent)}
+.fm-live input[type=range] {width:100%;margin:0;accent-color:var(--accent);cursor:pointer}
+.fm-live input[type=range]:disabled {cursor:not-allowed;opacity:.45}
+.fm-live output {text-align:right;font-variant-numeric:tabular-nums;color:var(--text);font-weight:500}
 .fm-meters {display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin:13px 0}
 .fm-metric {display:grid;gap:5px;padding:10px;border-radius:9px;background:var(--soft);border:1px solid var(--line)}
 .fm-metric span {font-size:12px;color:var(--muted)}

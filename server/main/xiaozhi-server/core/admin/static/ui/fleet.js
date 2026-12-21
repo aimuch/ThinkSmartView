@@ -103,6 +103,7 @@ async function renderDeviceSettings(root) {
       <section class="card fm-detail" id="fm-detail" aria-label="设备详情"></section></div>
     </section><section id="fm-wake" hidden></section><section id="fm-greet" hidden></section></div>`;
 
+  const knobs=fleetLive(()=>current() && tab==="fleet");      // 音量和亮度（常驻节点，见 device-detail.js）
   const visible=x=>!query || [displayName(x),x.device_id,x.version].some(v=>v?.toLowerCase().includes(query));
   const matches=(x,k)=>k==="all" || (k==="issue" ? issues(x) : (x.state==="offline")===(k==="offline"));
   const status=x=>`<span class="fm-status ${x.state==="offline"?"off":x.state==="talking"?"talk":""}">${!reachable?"未知":({idle:"待机",talking:"对话中",offline:"离线"})[x.state]||"未知"}</span>`;
@@ -141,14 +142,16 @@ async function renderDeviceSettings(root) {
     if(!x) return;
     const h=healthFor(x);
     const content=fleetDetail(x,h,settings,reachable,sending,snapshots.has(selected));
-    if(content!==detail._last) {
+    if(content!==detail._last && !knobs.busy()) {
       const same=detail.dataset.device===selected;
       const open=same ? [...detail.querySelectorAll("details[open]")].map(n=>n.id) : [];
       const focused=detail.contains(document.activeElement) && document.activeElement.dataset.act;
       detail._last=content; detail.dataset.device=selected; detail.innerHTML=content;
       for(const id of open) if($(id)) $(id).open=true;
+      $("fm-live-slot")?.replaceWith(knobs.el);
       if(focused && same) detail.querySelector(`[data-act="${focused}"]`)?.focus({preventScroll:true});
     }
+    knobs.show(selected);
   }
   async function refresh(full=false) {
     if(!current() || updating || sending) return;

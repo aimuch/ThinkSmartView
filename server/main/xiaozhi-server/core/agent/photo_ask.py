@@ -212,6 +212,7 @@ def ask_vision_images(merged: dict, prompt: str, images: list, device: str = Non
     import openai
 
     from core import billing
+    from core.utils.chat_params import prepare_chat
 
     name, entry, key = _vision_entry(merged)
     p = PROVIDERS[ENTRY_TO_PROVIDER[name]]
@@ -223,8 +224,9 @@ def ask_vision_images(merged: dict, prompt: str, images: list, device: str = Non
         content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(jpeg).decode()}"}})
     try:
         # max_tokens 给够：会思考的看图模型（GLM-4.5V 等）思考也算在里面，太少时回答是空的
-        resp = client.chat.completions.create(model=model, stream=False, max_tokens=max(300, min(4000, int(max_tokens))), extra_body=p.get("extra_body"),
-                                              messages=[{"role": "user", "content": content}])
+        resp = client.chat.completions.create(**prepare_chat({
+            "model": model, "stream": False, "max_tokens": max(300, min(4000, int(max_tokens))), "extra_body": p.get("extra_body"),
+            "messages": [{"role": "user", "content": content}]}))
     except openai.AuthenticationError:
         raise PhotoError("看图模型的 API Key 不对，到网关后台「大模型 → 看图模型」重新填")
     except openai.APITimeoutError:
