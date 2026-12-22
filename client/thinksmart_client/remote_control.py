@@ -63,6 +63,14 @@ class RemoteControl:
                 result = {'ok': True}
             elif action == 'check':
                 result = c.update_request('check')
+            elif action == 'install':
+                # 只装这台设备自己检查到、现在还能装的那个版本；下载、校验、自检、退回都是更新程序的事
+                ready, client, system = update.brief(update.read()), cmd.get('client') or '', cmd.get('system') or ''
+                if not (client or system) or client not in ('', ready['client']) or system not in ('', ready['system']):
+                    return await self.acknowledge(key, 'failed', '可装的版本变了，请刷新后再试')
+                if self.busy():
+                    return await self.acknowledge(key, 'failed', '设备正在使用，请在空闲时重试')
+                result = c.update_request('install', client, system)
             elif action in ('reboot', 'shutdown'):
                 if self.busy():
                     return await self.acknowledge(key, 'failed', '设备正在使用，请在空闲时重试')
@@ -74,7 +82,7 @@ class RemoteControl:
                     self.power = None
             else:
                 return await self.acknowledge(key, 'failed', '不支持的操作')
-            state = 'accepted' if action in ('shutdown', 'reboot') else 'done'
+            state = 'accepted' if action in ('shutdown', 'reboot', 'install') else 'done'
             await self.acknowledge(key, state if result['ok'] else 'failed', result.get('error', ''))
         except Exception:
             log.exception('remote action failed')

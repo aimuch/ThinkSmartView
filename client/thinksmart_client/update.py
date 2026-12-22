@@ -32,6 +32,16 @@ def read():
         return {'enabled': True}
 
 
+def brief(status):
+    """心跳里带给网关后台的：能装的版本，和正在做（或上一次）的那一次。系统层要重刷镜像才能装的不算。"""
+    avail = status.get('available') or {}
+    sys_avail = (status.get('system') or {}).get('available') or {}
+    job = status.get('job') or {}
+    return {'client': str(avail.get('version') or ''),
+            'system': '' if sys_avail.get('missing') else str(sys_avail.get('version') or ''),
+            'job': {k: job.get(k) for k in ('state', 'version', 'message', 'progress', 'time')}}
+
+
 def request(action, version='', system=''):
     """Ask the updater to 'check', or to 'install' the client version and/or the system layer version
     (system first); False if it isn't installed/allowed."""

@@ -129,3 +129,29 @@ async def test_admin_volume_and_brightness(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await c._report_poller()
     assert naps == [1]
+
+
+OFFER = {'available': {'version': '0.1.745'}, 'system': {'available': {'version': '0.2.34'}},
+         'job': {'state': 'done', 'version': '0.1.744', 'message': 'ok', 'progress': None, 'time': 1, 'component': 'client'}}
+
+
+def test_heartbeat_update_summary():
+    assert update.brief(OFFER) == {'client': '0.1.745', 'system': '0.2.34', 'job': {
+        'state': 'done', 'version': '0.1.744', 'message': 'ok', 'progress': None, 'time': 1}}
+    assert update.brief({'available': None, 'system': {'available': {'version': '0.2.34', 'missing': ['x']}}})['system'] == ''
+    assert update.brief({})['client'] == ''
+
+
+@pytest.mark.asyncio
+async def test_install_only_the_offered_versions_when_idle(monkeypatch):
+    c, _, _, acks = fixture(monkeypatch, status=OFFER)
+    asked = []
+    monkeypatch.setattr(c, 'update_request', lambda *a: asked.append(a) or {'ok': True})
+    for i, fields in enumerate([{}, {'client': '0.1.999'}, {'client': '0.1.745', 'system': '0.2.99'}]):
+        await c.remote_control.receive(command(c, 'install', **{'id': f'bad{i}', **fields}), time.monotonic())
+    c.state = 'listening'
+    await c.remote_control.receive(command(c, 'install', id='busy', client='0.1.745'), time.monotonic())
+    assert not asked and [a['state'] for a in acks] == ['failed'] * 4
+    c.state = 'idle'
+    await c.remote_control.receive(command(c, 'install', client='0.1.745', system='0.2.34'), time.monotonic())
+    assert asked == [('install', '0.1.745', '0.2.34')] and acks[-1]['state'] == 'accepted'

@@ -3740,6 +3740,7 @@ class Client:
             live = await self._live_state()
             data = await self._hub_http('/kiosk/reports', {'device': self.cfg['device_id'], 'version': __version__,
                                                            'control': self.remote_control.capability,
+                                                           'update': update.brief(update.read()),
                                                            'quiet': self.sleeping or self.dnd_active(), 'play': play,
                                                            'live': live})
         except Exception:
