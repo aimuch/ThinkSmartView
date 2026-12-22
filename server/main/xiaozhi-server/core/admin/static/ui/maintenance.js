@@ -138,7 +138,7 @@ async function renderBackup(root) {
     }));
     devBox.querySelectorAll("[data-dbrestore]").forEach((b) => (b.onclick = () => busy(b, async () => {
       const src = b.dataset.dbrestore, to = devBox.querySelector(`[data-dbto="${CSS.escape(src)}"]`).value;
-      if (!confirm(`把「${label(src)}」${pick(src).slice(0, 8)} 的设置恢复到「${label(to)}」？\n\n那台设备现在的设置会换成备份里的，十分钟内它会取走并重启客户端。`)) return;
+      if (!(await ask(`把「${label(src)}」${pick(src).slice(0, 8)} 的设置恢复到「${label(to)}」？`, { text: "那台设备现在的设置会换成备份里的，十分钟内它会取走并重启客户端。", ok: "恢复", danger: true }))) return;
       try { await api("device-backups/restore", { target: to, source: src, name: pick(src) }); toast("记下了，等那台设备来取"); drawDev(); }
       catch (err) { toast(err.message, true); }
     })));
@@ -155,7 +155,7 @@ async function renderBackup(root) {
     openPage("backup", true);
   });
   const restore = async (btn, what, send) => {
-    if (!confirm(`恢复到${what}？\n\n现在的设置、聊天记录、家人声音等会换成那时候的。换之前先自动备份一份现在的（在列表里能找回来）。\n网关会重启，1～2 分钟，设备会断开一下再连上。`)) return;
+    if (!(await ask(`恢复到${what}？`, { text: "现在的设置、聊天记录、家人声音等会换成那时候的。换之前先自动备份一份现在的，在列表里能找回来。\n网关会重启，1～2 分钟，设备会断开一下再连上。", ok: "恢复并重启", danger: true }))) return;
     await busy(btn, async () => {
       try {
         const r = await send();
@@ -211,11 +211,14 @@ function drawCheck(root, c) {
         ${c.state === "dirty" ? `<div class="banner warn">${esc(c.message)}<br><code>${esc((c.files || []).join("  "))}</code></div>`
           : `<p class="muted small" style="margin:0 0 4px">${UPDATE_NOTE}依赖有变化时会自动补装；补装失败或新版本起不来时自动退回现在的版本。</p>`}
         <div class="actions" style="margin-top:10px"><button class="btn primary" id="up-start" ${c.state === "dirty" ? "disabled" : ""}>立即更新</button></div></div>`;
-    if (c.state === "available") $("up-start").onclick = (e) => busy(e.target, async () => {
-      if (!confirm("现在更新网关吗？\n\n" + UPDATE_NOTE)) return;
-      try { renderUpdating(root, (await api("update/start", {})).update); }
-      catch (err) { toast(err.message, true); }
-    });
+    if (c.state === "available") $("up-start").onclick = async (e) => {
+      const btn = e.currentTarget;
+      if (!(await ask("现在更新网关？", { text: UPDATE_NOTE, ok: "更新" }))) return;
+      busy(btn, async () => {
+        try { renderUpdating(root, (await api("update/start", {})).update); }
+        catch (err) { toast(err.message, true); }
+      });
+    };
   } else {
     const cls = c.state === "error" ? "err" : "warn";
     box.innerHTML = `<div class="panel"><div class="banner ${cls}" style="margin:0">${esc(c.message)}</div>${when ? `<p style="margin:8px 0 0">${when}</p>` : ""}</div>`;

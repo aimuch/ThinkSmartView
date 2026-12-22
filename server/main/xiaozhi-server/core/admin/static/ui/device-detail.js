@@ -78,7 +78,9 @@ function fleetDetail(x,h,d,connected,sending,shooting) {
     ${button("settings","配置","settings",false)}</div>
     <div class="fm-actions">${button("locate","识别设备","locate",unavailable)}
       ${button("shot",shooting||h.pending?"截图中…":"截屏","camera",offline||shooting||h.pending)}
-      ${button("check","检查更新","update",unavailable)}</div>
+      ${updateTarget(x)
+        ? `<button class="btn primary" data-act="install" title="${esc(updateTarget(x))}" ${unavailable||x.state==="talking"?"disabled":""}>${glyph("update")}更新到 ${esc(x.update.client||x.update.system)}</button>`
+        : button("check","检查更新","update",unavailable)}</div>
     <div id="fm-live-slot"></div>
     ${job?`<div role="status" class="fm-result ${["failed","expired","unknown"].includes(job.state)?"bad":pending?"wait":"ok"}">
       ${esc(actionLabels[job.action])} · ${esc(job.message)} <time>${fleetTime(job.at)}</time></div>`:""}

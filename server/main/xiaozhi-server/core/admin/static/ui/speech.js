@@ -164,9 +164,9 @@ async function renderASR(root) {
     });
     if ($("db-use")) $("db-use").onclick = (e) => use(e.target, "doubao", () => api("asr/doubao", values()));
   };
-  root.querySelectorAll("[data-asr]").forEach((x) => (x.onclick = () => {
+  root.querySelectorAll("[data-asr]").forEach((x) => (x.onclick = async () => {
     if (x.dataset.asr === asrView) return;
-    if (formDirty() && !confirm("这里的修改还没保存，确定切换吗？")) return;
+    if (formDirty() && !(await ask("换一个识别引擎？", { text: "这里的修改还没保存，切换后会丢掉。", ok: "不保存，切换", danger: true }))) return;
     asrView = x.dataset.asr;
     root.querySelectorAll("[data-asr]").forEach((y) => y.classList.toggle("on", y === x));
     renderForm();
@@ -181,9 +181,9 @@ async function renderASR(root) {
 
 // 各卡片分别保存；保存后重新打开本页，显示服务端整理后的结果。own 是这张卡片的“有没有修改”检查
 let asrChecks = [];
-const saveAndReload = (target, path, body, own) => {
+const saveAndReload = async (target, path, body, own) => {
   if (asrChecks.some((f) => f && f !== own && f())
-      && !confirm("其他卡片还有没保存的修改，保存这里后页面会刷新，那些修改会丢掉。继续吗？")) return;
+      && !(await ask("只保存这一张卡片？", { text: "其他卡片还有没保存的修改，保存这里后页面会刷新，那些修改会丢掉。", ok: "只保存这张", danger: true }))) return;
   return busy(target, async () => {
     try { const r = await api(path, body); toast(r.note, r.failed); page.dirty = null; await openPage("asr", true); }
     catch (err) { toast(err.message, true); }
@@ -323,7 +323,7 @@ function recentCard(list) {
 }
 
 function bindRecent(root) {
-  $("recent-refresh").onclick = () => { if (confirmLeave()) openPage("asr", true); };
+  $("recent-refresh").onclick = async () => { if (await confirmDiscard("刷新这一页？", "这里的修改还没保存，刷新后会丢掉。", "不保存，刷新")) openPage("asr", true); };
   root.querySelectorAll("[data-recent]").forEach((row) => {
     row.querySelectorAll("[data-to]").forEach((b) => {
       // 先记下选中的文字：点按钮时浏览器会清掉选区
@@ -417,7 +417,7 @@ async function renderTTS(root) {
   page.dirty = () => chosen !== (e.voice || chosen) || !!keyValue();
   root.querySelectorAll("[data-engine]").forEach((b) => (b.onclick = async () => {
     if (b.dataset.engine === ttsView) return;
-    if (page.dirty && page.dirty() && !confirm("有未保存的修改，确定切换？")) return;
+    if (!(await confirmDiscard("换一种语音合成？", "这里的修改还没保存，切换后会丢掉。", "不保存，切换"))) return;
     ttsView = b.dataset.engine; page.dirty = null; await openPage("tts", true);
   }));
   const pick = (el) => { chosen = el.dataset.voice; root.querySelectorAll(".voice").forEach((x) => x.classList.toggle("on", x === el)); };
@@ -495,10 +495,12 @@ async function renderClones(root) {
     if (!res.ok || r.ok === false) return toast(r.error || "没复刻成", true);
     toast(`「${r.clone.name}」交给百炼了，一般 1 分钟内复刻好`); openPage("tts", true);
   });
-  card.querySelectorAll("[data-cdel]").forEach((b) => (b.onclick = () => busy(b, async () => {
-    if (!confirm("删掉这个声音？用着它的设备会回到跟着网关的声音。")) return;
-    try { await api("voice-clones/delete", { voice_id: b.dataset.cdel }); openPage("tts", true); } catch (err) { toast(err.message, true); }
-  })));
+  card.querySelectorAll("[data-cdel]").forEach((b) => (b.onclick = async () => {
+    if (!(await ask("删掉这个声音？", { text: "用着它的设备会回到跟着网关的声音。", ok: "删掉", danger: true }))) return;
+    busy(b, async () => {
+      try { await api("voice-clones/delete", { voice_id: b.dataset.cdel }); openPage("tts", true); } catch (err) { toast(err.message, true); }
+    });
+  }));
   card.querySelectorAll("[data-ctest]").forEach((b) => (b.onclick = () => busy(b, async () => {
     const res = await fetch("/admin/api/voice-clones/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voice_id: b.dataset.ctest }) });
     if (!res.ok) { const r = await res.json().catch(() => ({})); return toast(r.error || "试听失败", true); }

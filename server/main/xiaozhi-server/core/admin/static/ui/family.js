@@ -129,10 +129,10 @@ async function renderAlbum(root) {
     if ($("al-clear")) $("al-clear").onclick = () => { st.sel.clear(); draw(); };
     if ($("al-tag")) $("al-tag").onchange = (e) => { const a = e.target.value; if (a) save({ op: "tag", album: a, ids: [...st.sel], on: true }, `加到「${albumName(a)}」了`).then((ok) => { if (ok) { st.sel.clear(); draw(); } }); };
     if ($("al-untag")) $("al-untag").onclick = () => save({ op: "tag", album: st.filter, ids: [...st.sel], on: false }, "移出来了").then((ok) => { if (ok) { st.sel.clear(); draw(); } });
-    if ($("al-del")) $("al-del").onclick = () => { if (confirm(`删掉这 ${st.sel.size} 张？网关上存的这几张就没了（文件夹里的原图不动，以后也不再收）。`)) save({ op: "delete", ids: [...st.sel] }, "删掉了").then((ok) => { if (ok) { st.sel.clear(); draw(); } }); };
+    if ($("al-del")) $("al-del").onclick = async () => { if (await ask(`删掉这 ${st.sel.size} 张？`, { text: "网关上存的这几张就没了。文件夹里的原图不动，以后也不再收。", ok: "删掉", danger: true })) save({ op: "delete", ids: [...st.sel] }, "删掉了").then((ok) => { if (ok) { st.sel.clear(); draw(); } }); };
     if ($("al-add")) $("al-add").onclick = () => { const n = $("al-new").value.trim(); if (n) save({ op: "add_album", name: n }, "加好了"); };
-    root.querySelectorAll("[data-ren]").forEach((b) => (b.onclick = () => { const n = prompt("相册的新名字", albumName(b.dataset.ren)); if (n && n.trim()) save({ op: "rename_album", id: b.dataset.ren, name: n.trim() }, "改好了"); }));
-    root.querySelectorAll("[data-adel]").forEach((b) => (b.onclick = () => { if (confirm(`删掉相册「${albumName(b.dataset.adel)}」？照片不会删，只是不在这个相册了。`)) save({ op: "delete_album", id: b.dataset.adel }, "删掉了"); }));
+    root.querySelectorAll("[data-ren]").forEach((b) => (b.onclick = async () => { const n = await ask("给相册改名", { ok: "保存", input: { value: albumName(b.dataset.ren) } }); if (n) save({ op: "rename_album", id: b.dataset.ren, name: n }, "改好了"); }));
+    root.querySelectorAll("[data-adel]").forEach((b) => (b.onclick = async () => { if (await ask(`删掉相册「${albumName(b.dataset.adel)}」？`, { text: "照片不会删，只是不在这个相册了。", ok: "删掉", danger: true })) save({ op: "delete_album", id: b.dataset.adel }, "删掉了"); }));
     if ($("al-path-save")) $("al-path-save").onclick = (e) => busy(e.target, () => save({ op: "folder", path: $("al-path").value.trim(), on: true }, "保存好了：马上去看一遍"));
     if ($("al-folder-on")) $("al-folder-on").onchange = (e) => save({ op: "folder", on: e.target.checked }, e.target.checked ? "打开了" : "不读这个文件夹了");
     if ($("al-scan")) $("al-scan").onclick = () => save({ op: "scan" }, "开始看了");
@@ -227,8 +227,8 @@ async function renderKids(root) {
       { id: "learn", label: "学一学", icon: "book" }, { id: "week", label: "这周", icon: "bars" }]);
   }
   function bind() {
-    $("kd-add").onclick = () => { const name = prompt("孩子的名字（还没录声音的也行）"); if (name && name.trim()) save({ op: "add_child", name: name.trim() }, "加好了"); };
-    root.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => { if (confirm(`删掉「${b.dataset.rm}」？`)) save({ op: "remove_child", name: b.dataset.rm }, "删掉了"); }));
+    $("kd-add").onclick = async () => { const name = await ask("加一个孩子", { text: "还没录声音的也行。", ok: "加上", input: { placeholder: "名字" } }); if (name) save({ op: "add_child", name }, "加好了"); };
+    root.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = async () => { if (await ask(`删掉「${b.dataset.rm}」？`, { ok: "删掉", danger: true })) save({ op: "remove_child", name: b.dataset.rm }, "删掉了"); }));
     root.querySelectorAll("[data-call]").forEach((i) => (i.onchange = () => save({ op: "child", name: i.dataset.call, call: i.value.trim() }, "改好了")));
     root.querySelectorAll("[data-age]").forEach((i) => (i.onchange = () => save({ op: "child", name: i.dataset.age, age: +i.value || 0 }, "改好了")));
     root.querySelectorAll("[data-kidsec]").forEach((b) => (b.onclick = () => {
@@ -237,8 +237,8 @@ async function renderKids(root) {
       cur = cur.includes(b.dataset.sec) ? cur.filter((x) => x !== b.dataset.sec) : [...cur, b.dataset.sec];
       save({ op: "child", name: c.name, sections: all.every((x) => cur.includes(x)) ? null : cur });
     }));
-    root.querySelectorAll("[data-lesson]").forEach((b) => (b.onclick = () => {
-      const n = prompt("从第几个开始？", b.dataset.n);
+    root.querySelectorAll("[data-lesson]").forEach((b) => (b.onclick = async () => {
+      const n = await ask("从第几个开始？", { ok: "保存", input: { type: "number", value: b.dataset.n } });
       if (n && +n > 0) save({ op: "progress", name: b.dataset.lesson, section: b.dataset.sec, lesson: +n }, `好，下次从第 ${+n} 个开始`);
     }));
     const rules = () => save({ op: "rules", daily_minutes: +$("kd-min").value, bedtime: $("kd-bed").value, voice: $("kd-voice").value }, "改好了：设备 20 分钟内跟上");
@@ -342,7 +342,7 @@ async function renderGreetings(root) {
         draw(); mark(); };
       row.querySelector("[data-on]").onchange = (e) => { collect(); person(v.name).off = !e.target.checked; draw(); mark(); };
       row.querySelector("[data-forget]").onclick = async () => {
-        if (!confirm(`删掉「${v.name}」的声音？家里每台小麦都不再认得他，要重新在设备上录。`)) return;
+        if (!(await ask(`删掉「${v.name}」的声音？`, { text: "家里每台小麦都不再认得这个人，要重新在设备上录。", ok: "删掉", danger: true }))) return;
         try { d = await api("greetings/forget-voice", { name: v.name }); draw(); toast(`删掉了「${v.name}」的声音`); } catch (err) { toast(err.message, true); }
       };
     });

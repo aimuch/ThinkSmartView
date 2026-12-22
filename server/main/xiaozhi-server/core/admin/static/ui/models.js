@@ -37,8 +37,8 @@ async function renderLLM(root) {
   const bindDshForm = () => {
     const f = $("dsh-form");
     f.querySelectorAll(".seg[data-dk] button").forEach((b) => (b.onclick = () => b.parentElement.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b))));
-    f.querySelectorAll("[data-dperm]").forEach((b) => (b.onclick = () => {
-      if (b.dataset.dperm === "danger-full-access" && !confirm("完全访问：DSH 能读写这台电脑上的任何文件、执行任何命令。确定吗？")) return;
+    f.querySelectorAll("[data-dperm]").forEach((b) => (b.onclick = async () => {
+      if (b.dataset.dperm === "danger-full-access" && !(await ask("给 DSH 完全访问？", { text: "DSH 能读写这台电脑上的任何文件、执行任何命令。", ok: "允许完全访问", danger: true }))) return;
       f.querySelectorAll("[data-dperm]").forEach((x) => x.classList.toggle("on", x === b));
     }));
     const vals = () => ({ model: (f.querySelector('[data-dk="model"] .on') || {}).dataset?.v, effort: (f.querySelector('[data-dk="effort"] .on') || {}).dataset?.v,
@@ -184,11 +184,11 @@ async function renderLLM(root) {
       b.parentElement.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
       syncModel(); syncEffort();
     }));
-    form.querySelectorAll("[data-level]").forEach((b) => (b.onclick = () => {
+    form.querySelectorAll("[data-level]").forEach((b) => (b.onclick = async () => {
       const lv = b.dataset.level;
-      if (lv !== "read" && !b.classList.contains("on") && !confirm(lv === "auto"
-          ? "Auto：Claude 可以在电脑上执行命令，由它自己判断风险，低风险的会自动执行。语音可能被误识别，确定开启吗？"
-          : "可编辑：Claude 可以在工作目录里新建和修改文件，不再询问。确定开启吗？")) return;
+      if (lv !== "read" && !b.classList.contains("on") && !(await (lv === "auto"
+          ? ask("开启 Auto？", { text: "Claude 可以在电脑上执行命令，由它自己判断风险，低风险的会自动执行。语音可能被误识别。", ok: "开启", danger: true })
+          : ask("允许编辑文件？", { text: "Claude 可以在工作目录里新建和修改文件，不再询问。", ok: "允许" })))) return;
       form.querySelectorAll("[data-level]").forEach((x) => x.classList.toggle("on", x === b));
     }));
     syncModel(); syncEffort();
@@ -259,8 +259,8 @@ async function renderLLM(root) {
       } catch (err) { bad(err.message); }
     });
   };
-  root.querySelectorAll("[data-vendor]").forEach((b) => (b.onclick = () => {
-    if (apiDirty() && !confirm("这个厂商的修改还没保存，确定切换吗？")) return;
+  root.querySelectorAll("[data-vendor]").forEach((b) => (b.onclick = async () => {
+    if (apiDirty() && !(await ask("换一个厂商？", { text: "这个厂商的修改还没保存，切换后会丢掉。", ok: "不保存，切换", danger: true }))) return;
     llmVendor = b.dataset.vendor;
     root.querySelectorAll("[data-vendor]").forEach((y) => y.classList.toggle("on", y === b));
     renderApi();

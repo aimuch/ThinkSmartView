@@ -13,9 +13,9 @@ function costHead() {
       `<button data-ctab="${k}" class="${costTab === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
 }
 function bindCostTabs(root) {
-  root.querySelectorAll("[data-ctab]").forEach((b) => (b.onclick = () => {
+  root.querySelectorAll("[data-ctab]").forEach((b) => (b.onclick = async () => {
     if (b.dataset.ctab === costTab) return;
-    if (page.dirty && page.dirty() && !confirm("单价和额度有没保存的修改，确定切换吗？")) return;
+    if (!(await confirmDiscard("换到别的标签？", "单价和额度的修改还没保存，切换后会丢掉。", "不保存，切换"))) return;
     costTab = b.dataset.ctab; page.dirty = null; openPage("cost", true);
   }));
 }
@@ -246,7 +246,7 @@ async function renderCostPrices(root) {
   };
   drawPending(costPending);
   $("cost-sync").onclick = (e) => busy(e.currentTarget, async () => {
-    if (page.dirty && page.dirty() && !confirm("单价有没保存的修改，同步会按已保存的单价来，确定吗？")) return;
+    if (!(await confirmDiscard("现在同步？", "单价的修改还没保存，同步会按已保存的单价来。", "同步"))) return;
     $("sync-note").textContent = "正在问 models.dev、LiteLLM、OpenRouter…";
     try {
       const r = await api("billing/prices/sync", {});
@@ -264,5 +264,5 @@ async function renderCostPrices(root) {
   $("cost-save-settings").onclick = (e) => save(e.currentTarget, { settings: {
     timezone: st.timezone, count_claude_code: !!st.count_claude_code,
     holidays: st.holidays.split(/\s+/).filter(Boolean), workdays: st.workdays.split(/\s+/).filter(Boolean) } }, "已保存");
-  $("cost-clear").onclick = (e) => { if (confirm("清空全部费用记录？今天、本月、累计都会从 0 开始，额度也按 0 重新算。")) busy(e.currentTarget, async () => { await api("billing/clear", {}); toast("费用记录已清空"); openPage("cost", true); }); };
+  $("cost-clear").onclick = async (e) => { const btn = e.currentTarget; if (await ask("清空全部费用记录？", { text: "今天、本月、累计都会从 0 开始，额度也按 0 重新算。清空后找不回来。", ok: "清空", danger: true })) busy(btn, async () => { await api("billing/clear", {}); toast("费用记录已清空"); openPage("cost", true); }); };
 }

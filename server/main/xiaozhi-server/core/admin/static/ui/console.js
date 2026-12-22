@@ -66,6 +66,12 @@ function decorateConsole(root) {
       (el.firstChild?.textContent || "").trim().slice(0,32);
     if (!select && !heading && (!text || /^\d+$/.test(text) || /^\p{Extended_Pictographic}/u.test(text))) return;
     if (el.closest(".seg") && !el.closest("[data-ui]") && (text.length>9 || /^(开|关|是|否|跟着全局|单独设)$/.test(text))) return;
+    // 一组分段选择里，每个都认得出、又互不相同时才配图标；「3 份 / 7 份」「今天 / 昨天」配了反而看不清
+    const segment = el.closest(".seg:not([data-ui])");
+    if (segment) {
+      const keys = [...segment.querySelectorAll("button")].map((b) => iconTerms.find(([test]) => test.test(b.textContent.trim()))?.[1]);
+      if (keys.includes(undefined) || new Set(keys).size < keys.length) return;
+    }
     const key = heading ? page.name : tag ? "tag" : el.matches(".pill.ok")?"check":el.matches(".pill.warn")?"warn":
       el.matches(".pill.ai,.pill.ai-soft")?"llm":({ui:"settings",brand:"image",pw:"key",out:"exit"})[el.dataset.m] ||
       iconTerms.find(([test])=>test.test(text))?.[1] || (select?"list":el.matches("button")?"grid":page.name);

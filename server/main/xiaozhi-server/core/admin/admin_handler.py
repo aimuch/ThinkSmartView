@@ -454,11 +454,10 @@ class AdminHandler:
         """与登录页一起加载。版本更新后使用与页面匹配的脚本。"""
         name = request.match_info["name"]
         path = STATIC_DIR / "ui" / name
-        if name in ("replay.css", "console.css") and path.is_file():
-            return web.FileResponse(path, headers={**SECURITY_HEADERS, "Content-Type": "text/css"})
-        if not re.fullmatch(r"[a-z-]+\.js", name) or not path.is_file():
+        if not re.fullmatch(r"[a-z-]+\.(js|css)", name) or not path.is_file():
             raise web.HTTPNotFound()
-        return web.FileResponse(path, headers={**SECURITY_HEADERS, "Content-Type": "application/javascript"})
+        kind = "text/css" if name.endswith(".css") else "application/javascript"
+        return web.FileResponse(path, headers={**SECURITY_HEADERS, "Content-Type": kind})
 
     async def handle_favicon(self, request: web.Request):
         body, ctype = await self._blocking(brand.favicon, self.data_dir)
@@ -837,6 +836,11 @@ class AdminHandler:
                 ago = f"{int(gone // 3600)} 小时" if gone >= 3600 else f"{max(1, int(gone // 60))} 分钟"
                 out.append({"level": "warn", "text": f"{names.get(d['device_id']) or d['device_id']}离线 {ago}",
                             "sub": "可能断电、网络断了，或者客户端没在跑", "page": "devices", "action": "看设备"})
+            target = self.device_actions.view(d["device_id"])["update"] or {}
+            if d["state"] != "offline" and any(target.values()):
+                out.append({"level": "warn", "text": f"{names.get(d['device_id']) or d['device_id']}可以更新",
+                            "sub": "、".join(f"{label} {target[k]}" for k, label in (("client", "客户端"), ("system", "系统层")) if target[k]),
+                            "page": "devices", "action": "去更新"})
         try:
             from core.agent import services
 
@@ -1643,7 +1647,7 @@ class AdminHandler:
         port = int((self.config.get("server") or {}).get("http_port", 8003))
         return self._json({"ok": True, "count": reports.count(device), "playing": playing,
                            **self.device_live.beat(device, body.get("live")),   # 后台拖的音量、亮度；后台看着时让它每秒查
-                           "control": self.device_actions.heartbeat(device, body.get("control")),
+                           "control": self.device_actions.heartbeat(device, body.get("control"), body.get("update")),
                            "admin": f"http://{get_local_ip()}:{port}/admin",
                            "screenshot": device_health.take_pending(device)})   # 后台点了「截一张」（设计画布第 83 块）
 

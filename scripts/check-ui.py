@@ -350,7 +350,8 @@ def replay(page, folder):
 def fleet(page, folder):
     import time
     rows = [dict(device_id='view-12345', name='客厅', state='idle', version='0.1.743', ready=True, history_key='a'*16),
-            dict(device_id='view-67890', name='书房', state='idle', version='0.1.743', ready=True),
+            dict(device_id='view-67890', name='书房', state='idle', version='0.1.743', ready=True,
+                 update=dict(client='0.1.745', system='')),
             dict(device_id='view-10001', name='卧室', state='offline', version='0.1.735', ready=False)]
     for x in rows:
         x['last_seen'] = int(time.time()) - (10800 if x['state']=='offline' else 4)
@@ -419,10 +420,7 @@ def fleet(page, folder):
     page.set_viewport_size({'width':390,'height':844})
     page.evaluate("saveUi({theme:'dark'})")
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-    page.wait_for_function("""() => {
-        const nav=document.getElementById('nav'), b=nav.querySelector('.active').getBoundingClientRect();
-        return b.right <= nav.getBoundingClientRect().right+1 && b.left >= nav.getBoundingClientRect().left-1;
-    }""")
+    assert page.locator('#top-title').inner_text() == '设备'
     if folder:
         page.screenshot(path=folder/'devices-mobile.png', full_page=True)
     page.tap('[data-act=reboot]')
@@ -434,6 +432,13 @@ def fleet(page, folder):
     assert page.locator('[data-act=shutdown]').is_disabled()
     page.tap('[data-dev="view-67890"]')
     assert page.locator('.fm-result').count()==0
+    page.tap('[data-act=install]')                            # 设备报了可装的版本才有这个按钮
+    page.wait_for_selector('.power-dialog.go [value=yes]:enabled')
+    assert '客户端 0.1.745' in page.locator('.power-dialog').inner_text()
+    capture(page,'confirm-install',folder)
+    page.keyboard.press('Escape')
+    page.wait_for_selector('.power-dialog', state='detached')
+    assert requests[-1]=={'device':'view-67890','action':'install','prepare':True}
     page.tap('[data-act=locate]')
     page.wait_for_selector('.fm-result.wait')
     assert requests[-1]=={'device':'view-67890','action':'locate'}
@@ -456,12 +461,33 @@ def admin(page, folder):
     capture(page, 'admin', folder)
     page.fill('#ps-query', '聊天记录')
     page.evaluate('page.dirty = () => true')
-    page.once('dialog', lambda event: event.dismiss())
     page.keyboard.press('Enter')
+    page.wait_for_selector('.ask[open]')                       # 没保存就离开：先问，光标在「取消」上
+    assert page.evaluate("document.activeElement.hasAttribute('data-no')")
+    page.keyboard.press('Enter')
+    page.wait_for_selector('.ask[open]', state='detached')
     assert page.evaluate('page.name') == 'status'
     page.evaluate('page.dirty = null')
+    # 命令面板里的操作；提示叠着放，能关
+    page.keyboard.press('Control+k')
+    page.fill('#ps-query', '深色')
+    page.keyboard.press('Enter')
+    page.wait_for_selector('#toast .toast')
+    assert page.evaluate("document.documentElement.dataset.theme") == 'dark'
+    page.evaluate("toast('连不上', true)")
+    assert page.locator('#toast .toast:not(.out)').count() == 2
+    page.click('#toast .toast.err button')
+    page.wait_for_selector('#toast .toast.err', state='detached')
     page.set_viewport_size({'width': 390, 'height': 844})
     page.evaluate("saveUi({theme:'dark'})")
+    # 手机菜单：侧滑出来，Esc 收起，焦点回到按钮
+    page.locator('#nav [data-page=media]').wait_for(state='hidden')
+    page.tap('#menu-btn')
+    page.locator('#nav [data-page=status]').wait_for()
+    assert page.get_attribute('#menu-btn', 'aria-expanded') == 'true'
+    page.keyboard.press('Escape')
+    page.locator('#nav [data-page=status]').wait_for(state='hidden')
+    assert page.evaluate("document.activeElement.id") == 'menu-btn'
     page.tap('#find-page')
     page.fill('#ps-query', '聊天记录')
     page.tap('#ps-list [role=option]')

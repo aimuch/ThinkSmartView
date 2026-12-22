@@ -143,7 +143,7 @@ async function renderServices(root) {
     $("sv-r-all").onclick = (e) => test(e.target, { all: true, group: "radio" });
     root.querySelectorAll("[data-test]").forEach((b) => (b.onclick = () => test(b, { group: b.dataset.test, id: b.dataset.id })));
     root.querySelectorAll("[data-tog]").forEach((i) => (i.onchange = () => op({ op: "toggle", group: i.dataset.tog, id: i.dataset.id, on: i.checked })));
-    root.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => { if (confirm("删掉这一个？")) op({ op: "delete", group: b.dataset.del, id: b.dataset.id }, "删掉了"); }));
+    root.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => { if (await ask("删掉这一个？", { ok: "删掉", danger: true })) op({ op: "delete", group: b.dataset.del, id: b.dataset.id }, "删掉了"); }));
     root.querySelectorAll("[data-mv]").forEach((b) => (b.onclick = () => {
       const ids = d.weather.map((w) => w.id), i = +b.dataset.mv, j = i + +b.dataset.dir;
       [ids[i], ids[j]] = [ids[j], ids[i]];

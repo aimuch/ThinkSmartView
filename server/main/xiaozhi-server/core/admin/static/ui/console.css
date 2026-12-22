@@ -139,18 +139,20 @@ button.fm-row[aria-pressed=true]>.gx {color:var(--accent)}
 .fm-detail img {display:block;max-height:310px;max-width:100%;margin:12px auto 0;border-radius:7px}
 .fm-power>div:last-child {margin-top:12px}
 .fm-power .btn {flex:1}
-.fm-power [data-act=shutdown],.power-dialog [value=yes] {background:var(--err-soft);color:var(--err);border-color:color-mix(in srgb,var(--err) 22%,transparent)}
+.fm-power [data-act=shutdown],.power-dialog:not(.go) [value=yes] {background:var(--err-soft);color:var(--err);border-color:color-mix(in srgb,var(--err) 22%,transparent)}
 .fm-result {font-size:12px;margin:0 15px 14px;padding:9px 11px;border-radius:7px;color:var(--ok);background:var(--ok-soft)}
 .fm-result.wait {color:var(--accent);background:var(--accent-soft)}
 .fm-result.bad {color:var(--warn);background:var(--warn-soft)}
-.fm-result time {margin-left:auto}
+.fm-result time {margin-left:auto;white-space:nowrap}
 .power-dialog {border-radius:18px;border:1px solid var(--line);padding:24px;background:var(--card);color:var(--text);width:min(390px,92vw);box-shadow:0 24px 65px #0003;overflow-wrap:anywhere}
 .power-dialog::backdrop {background:#080e2280}
 .power-dialog h2 {font-size:19px;margin:16px 0 4px}
 .power-dialog code {font-size:13px;color:var(--muted)}
 .power-dialog p {font-size:14px;line-height:1.7}
 .power-dialog form {display:flex;justify-content:flex-end;gap:10px;margin-top:24px}
-.power-dialog [value=yes]:enabled {color:white;background:#c93434}
+.power-dialog:not(.go) [value=yes]:enabled {color:white;background:#c93434}
+.power-dialog.go [value=yes] {background:var(--btn);color:#fff;border-color:transparent}
+.power-dialog.go .power-symbol {color:var(--accent);background:var(--accent-soft)}
 .power-symbol {background:var(--err-soft);color:var(--err)}
 .fleet [hidden] {display:none!important}
 @container devices (max-width:900px) {

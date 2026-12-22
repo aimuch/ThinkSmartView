@@ -1,7 +1,9 @@
 "use strict";
 // Device selection is local to the page. Only the gateway owns action state.
 let dvData = null;
-const actionLabels = {locate:"识别设备", check:"检查更新", reboot:"重启", shutdown:"关机"};
+const actionLabels = {locate:"识别设备", check:"检查更新", reboot:"重启", shutdown:"关机", install:"更新"};
+// 设备自己检查到、可以装的新版本。只有客户端更新时就写版本号
+const updateTarget = x => [x.update?.client && "客户端 "+x.update.client, x.update?.system && "系统层 "+x.update.system].filter(Boolean).join("、");
 const activeJob = job => ["queued","sent","accepted"].includes(job?.state);
 const displayName = x => x.name || "小麦 " + x.device_id.slice(-5);
 const fleetTime = s => s ? new Date(s*1000).toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",second:"2-digit"}) : "—";
@@ -11,12 +13,12 @@ function uptime(s) {
   return h>=24 ? `${Math.floor(h/24)} 天 ${h%24} 小时` : h ? `${h} 小时 ${m} 分` : `${m} 分钟`;
 }
 async function confirmPower(x, action, current) {
-  const d = document.createElement("dialog"), reboot = action==="reboot", label=actionLabels[action];
-  d.className="power-dialog";
+  const d = document.createElement("dialog"), reboot = action==="reboot", label=actionLabels[action], install=action==="install", target=updateTarget(x);
+  d.className="power-dialog"+(install?" go":"");
   d.setAttribute("aria-labelledby","power-heading");
-  d.innerHTML=`<div class="power-symbol">${glyph(action)}</div>
+  d.innerHTML=`<div class="power-symbol">${glyph(install?"update":action)}</div>
     <h2 id="power-heading">${label}「${esc(displayName(x))}」？</h2><code>${esc(x.device_id)}</code>
-    <p>${reboot?"整机会短暂离线，重新开机后会自动连接网关。":"关机后无法从后台开机。需要在设备旁断开电源，等 30 秒再接通。"}</p>
+    <p>${install?`装上${esc(target)}。设备会重启客户端，几分钟内不能对话；自检没过会自动退回原来的版本。`:reboot?"整机会短暂离线，重新开机后会自动连接网关。":"关机后无法从后台开机。需要在设备旁断开电源，等 30 秒再接通。"}</p>
     <div class="muted small">对话、播放、响铃、通话或更新中会拒绝执行。</div>
     <form method="dialog"><button type="button" class="btn" autofocus>取消</button>
     <button class="btn" value="yes" disabled>确认${label}</button></form>`;
@@ -124,7 +126,7 @@ async function renderDeviceSettings(root) {
       return `<button class="fm-row" data-dev="${esc(x.device_id)}" aria-pressed="${selected===x.device_id}">
         <span class="fm-name"><i>${glyph("monitor")}</i><span><b>${title(x)}</b><small>${esc(x.device_id)}</small></span></span>
         ${status(x)}<span class="fm-ping">${x.state==="offline" || h.hub_ms==null?"—":esc(h.hub_ms)+" ms"}</span>
-        <span>${esc(x.version||"—")}</span>${glyph("next")}</button>`;
+        <span>${esc(x.version||"—")}${updateTarget(x) && x.state!=="offline"?`<em title="可以装 ${esc(updateTarget(x))}">可更新</em>`:""}</span>${glyph("next")}</button>`;
     }).join("") || `<p class="muted">${rows.length?"没有匹配的设备":"设备首次连接后会显示在这里"}</p>`;
     if(box._last!==html) {
       box._last=html; box.innerHTML=html;
@@ -198,11 +200,11 @@ async function renderDeviceSettings(root) {
     const pane=$("fm-"+tab);
     if(tab==="fleet") return refresh(true);
     if(pane.childElementCount) return;
-    pane.innerHTML='<div class="muted">加载中…</div>';
+    pane.innerHTML=skeletonRows(4);
     try {
       await (tab==="wake"?renderWakeArbiter:renderGreetings)(pane);
       if(!pane.querySelector(".card")) throw Error();
-      pane.querySelector(":scope>div.muted")?.remove();
+      pane.querySelector(":scope>.skel")?.remove();
     } catch { pane.innerHTML='<p class="muted">读取失败，请刷新页面后重试。</p>'; }
   };
   $("fm-detail").onclick=async e=>{
@@ -230,7 +232,7 @@ async function renderDeviceSettings(root) {
     sending=true; revision++;
     try {
       const body={device,action};
-      if(["reboot","shutdown"].includes(action)) {
+      if(["reboot","shutdown","install"].includes(action)) {
         body.token=await confirmPower(x,action,()=>current() && selected===device && tab==="fleet");
         if(!body.token) return;
       }

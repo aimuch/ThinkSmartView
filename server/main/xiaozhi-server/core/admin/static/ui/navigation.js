@@ -2,15 +2,6 @@
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-function toast(msg, isError, ms) {
-  toast.count = (toast.count || 0) + 1;
-  const t = $("toast");
-  t.textContent = msg;
-  t.className = "show" + (isError ? " err" : "");
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (t.className = isError ? "err" : ""), ms || (isError ? 6000 : 3000));
-}
-
 // quiet：后台定时查询用。登录过期时如果页面上有没保存的修改，不跳到登录页（会清掉这些修改），只抛出错误
 async function api(path, body, quiet) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
@@ -32,11 +23,11 @@ async function busy(btn, fn) {
   if (btn.disabled) return;
   btn.disabled = true; btn.classList.add("busy");
   const hint = btn.textContent.includes("保存") ? "正在保存，请稍等…" : "";
-  const shown = toast.count;   // the hint never covers the result once it has been shown
-  const timer = hint && setTimeout(() => toast.count === shown && toast(hint, false, 60000), 500);
+  let shown = null;
+  const timer = hint && setTimeout(() => { shown = toast.loading(hint); }, 500);
   try { return await fn(); } finally {
     clearTimeout(timer);
-    if (hint && $("toast").textContent === hint) $("toast").className = "";   // 结果没另行提示时收起
+    if (shown) shown.close(true);
     btn.disabled = false; btn.classList.remove("busy");
   }
 }
@@ -218,11 +209,16 @@ function renderPasswordDrawer(body) {
   });
 }
 
-$("logout").onclick = async () => { if (!confirmLeave()) return; page.dirty = null; await api("logout", {}); await route(); };
+$("logout").onclick = async () => { if (!(await confirmLeave())) return; page.dirty = null; await api("logout", {}); await route(); };
 
 const page = { name: "", dirty: null, timer: null };
 function currentPage() { const p = location.hash.slice(1).split("/")[0]; return PAGES[p] ? p : "status"; }
-function confirmLeave() { return !(page.dirty && page.dirty()) || confirm("当前页面有修改还没保存，确定离开吗？"); }
+const isDirty = () => !!(page.dirty && page.dirty());
+// 有没保存的修改时问一声；没有就直接过
+async function confirmDiscard(title = "离开这一页？", text = "这里的修改还没保存，离开后会丢掉。", ok = "不保存，离开") {
+  return !isDirty() || ask(title, { text, ok, danger: true });
+}
+const confirmLeave = () => confirmDiscard();
 
 // ---- 二级菜单、可折叠的段（设计画布第 64、65 块） ----
 // 页面里的段标 data-tab="id"（几个用空格隔开）；tabify 把页头以下的内容放进右边，左边一列是二级菜单：
@@ -385,19 +381,24 @@ if (typeof ResizeObserver !== "undefined") new ResizeObserver(revealActiveNav).o
 
 async function openPage(name, force) {
   if (!force && name === page.name) return;
-  if (!force && !confirmLeave()) { history.replaceState(null, "", "#" + page.name); return; }
+  if (!force && isDirty()) {
+    const from = page.ticket;
+    if (!(await confirmLeave())) { history.replaceState(null, "", "#" + page.name); return; }
+    if (from !== page.ticket) return;   // 问的时候已经去了别处
+  }
   const ticket = page.ticket = (page.ticket || 0) + 1;
   clearInterval(page.timer); page.timer = null; page.dirty = null; page.name = name; page.tab = null;
   closeDevicePop();
   applyBrand();   // 浏览器标签上的标题跟着页面变
   if (audio) { audio.pause(); audio = null; }
   if (location.hash.slice(1).split("/")[0] !== name) history.replaceState(null, "", "#" + name);
+  $("top-title").textContent = PAGE_TITLES[name] || "";
   const navName = name === "grokbot" ? "agents" : name;   // Grok Bot 页从「智能体」进去
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.page === navName));
   applyUi();  // 隐藏了的菜单项，正在看的那一页照样显示
   revealActiveNav();
   const root = $("page");
-  if (!force) root.innerHTML = '<p class="muted">加载中…</p>';
+  if (!force) root.innerHTML = skeletonPage();
   try { await PAGES[name](root); }
   catch (e) { if (ticket !== page.ticket) return; root.innerHTML = `<div class="banner err">加载失败：${esc(e.message)}</div>`; }
   if (!force && ticket === page.ticket) window.scrollTo(0, 0);

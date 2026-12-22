@@ -639,11 +639,6 @@
   .update-log { margin: 10px 0 0; padding: 12px 14px; background: var(--soft); border-radius: 8px; max-height: 320px; overflow: auto;
                 white-space: pre-wrap; word-break: break-word; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
 
-  #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(8px); padding: 10px 18px; max-width: 90vw;
-           border-radius: 10px; background: #0f172a; color: #fff; opacity: 0; transition: opacity .2s, transform .2s;
-           pointer-events: none; z-index: 20; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
-  #toast.show { opacity: 1; transform: translateX(-50%); }
-  #toast.err { background: #dc2626; }
 
   @media (max-width: 900px) {
     .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }   /* 顶栏不被拉高（内容短时它会分走半屏） */
@@ -968,9 +963,9 @@
   .u-table th { color: var(--muted); font-weight: 500; font-size: 12px; }
   .u-table tr:last-child td { border-bottom: 0; }
   .u-table td.mono { font-size: 12px; } .u-table .btn { padding: 3px 10px; }
-  .spill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 1px 9px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); }
+  .spill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 1px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
   .spill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-  .spill.idle { background: var(--warn-soft); color: var(--warn); } .spill.off { background: var(--soft); color: var(--muted); }
+  .spill.idle { background: var(--ok-soft); color: var(--ok); } .spill.off { background: var(--soft); color: var(--muted); }
   .u-checks > div { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
   .u-checks > div:last-child { border-bottom: 0; }
   .u-checks .dot { margin: 0; flex: none; } .u-checks .dot.ok { background: var(--ok); } .u-checks .dot.warn { background: var(--warn); } .u-checks .dot.error { background: var(--err); }
@@ -1178,6 +1173,7 @@
 </style>
 <link rel="stylesheet" href="/admin/ui/replay.css">
 <link rel="stylesheet" href="/admin/ui/console.css">
+<link rel="stylesheet" href="/admin/ui/feedback.css">
 </head>
 <body>
 
@@ -1205,7 +1201,9 @@
     <div class="side-resize" id="side-resize" title="拖动调宽度，双击恢复"></div>
     <div class="brand"><div class="logo" data-logo></div><span data-brand-name>小麦网关</span><button class="side-col" id="side-col" type="button" title="收起侧栏">‹‹</button></div>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="ai-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset=".55" stop-color="#5b6cff"/><stop offset="1" stop-color="#1aa3d9"/></linearGradient></defs></svg>
-    <div class="side-tools"><button id="find-page" type="button" aria-label="搜索页面" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">
+    <button id="menu-btn" type="button" aria-label="打开菜单" aria-controls="nav" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <b id="top-title"></b>
+    <div class="side-tools"><button id="find-page" type="button" aria-label="搜索页面和操作" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>搜索页面</span><kbd>⌘ K</kbd>
     </button>
     <button id="width-btn" type="button" aria-label="内容宽度" aria-haspopup="dialog" title="内容宽度"></button>
@@ -1241,19 +1239,20 @@
   </aside>
   <main id="page"></main>
 </div>
-<dialog id="page-search" aria-label="搜索后台页面">
-  <div class="ps-top"><input id="ps-query" type="search" autocomplete="off" autofocus placeholder="搜索页面或功能" aria-label="搜索页面或功能" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="ps-list">
+<dialog id="page-search" aria-label="搜索页面和操作">
+  <div class="ps-top"><input id="ps-query" type="search" autocomplete="off" autofocus placeholder="搜索页面，或直接做一件事" aria-label="搜索页面和操作" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="ps-list">
     <button type="button" id="ps-close">取消</button></div>
-  <div id="ps-list" role="listbox" aria-label="匹配页面"></div>
+  <div id="ps-list" role="listbox" aria-label="匹配的页面和操作"></div>
   <div id="ps-foot">↑ ↓ 选择　 ↵ 打开　 Esc 关闭</div>
 </dialog>
-<div id="toast"></div>
+<div id="toast" popover="manual" aria-label="提示"></div>
 <button id="nav-toggle" aria-label="菜单">☰</button>
 <div class="scrim" id="scrim"></div>
 <div class="drawer" id="drawer" role="dialog" aria-hidden="true"><div class="drawer-head"><h2 id="drawer-title"></h2><button class="x" id="drawer-x" aria-label="关闭">✕</button></div>
   <div class="drawer-body" id="drawer-body"></div></div>
 
 <!-- 同一页面的经典脚本按顺序加载。最后注册路由并启动。 -->
+<script defer src="/admin/ui/feedback.js"></script>
 <script defer src="/admin/ui/navigation.js"></script>
 <script defer src="/admin/ui/replay.js"></script>
 <script defer src="/admin/ui/status.js"></script>

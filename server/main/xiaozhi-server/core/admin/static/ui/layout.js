@@ -66,12 +66,32 @@ const NAV_ICONS = {
   media: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5z"/>',
   album: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
   kids: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.6-3.6 3.3-5.5 7-5.5s6.4 1.9 7 5.5"/><path d="M9.5 7.5c1-1.6 4-1.6 5 0"/>',
+  commands: '<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>',
+  services: '<path d="M7 18a4 4 0 0 1-.6-7.9A6 6 0 0 1 18 9.6 4.2 4.2 0 0 1 17.5 18z"/>',
   backup: '<path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
 };
 document.querySelectorAll("#nav button[data-page] .ico").forEach((el) => {
   const d = NAV_ICONS[el.parentElement.dataset.page];
   if (d) el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 });
+// 手机上的菜单：从左边滑出来（shadcn 的 sheet）。开着时后面的内容不能点，Esc、点空白处、选了一页都关。
+const navSheet = (open) => {
+  const side = document.querySelector("aside"), was = side.classList.contains("nav-open");
+  if (was === open) return;
+  side.classList.toggle("nav-open", open);
+  $("menu-btn").setAttribute("aria-expanded", String(open));
+  $("page").inert = open;
+  document.documentElement.style.overflow = open ? "hidden" : "";
+  if (open) { const on = $("nav").querySelector("button.active") || $("nav").querySelector("button"); on.scrollIntoView({ block: "center" }); on.focus({ preventScroll: true }); }
+  else if ($("nav").contains(document.activeElement)) $("menu-btn").focus();
+};
+$("menu-btn").onclick = () => navSheet(true);
+document.querySelector("aside").addEventListener("click", (e) => { if (e.target === e.currentTarget) navSheet(false); });
+$("nav").addEventListener("click", (e) => { if (e.target.closest("button[data-page]")) navSheet(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") navSheet(false); });
+matchMedia("(max-width: 900px)").addEventListener("change", () => navSheet(false));
+
+// 命令面板（shadcn 的 command）：页面、页面里的小节、常用操作。
 // 搜索只使用页面名和预设关键词，不读取配置、设备名或聊天内容。
 (() => {
   const hints = {
@@ -87,38 +107,65 @@ document.querySelectorAll("#nav button[data-page] .ico").forEach((el) => {
   const dialog = $("page-search"), input = $("ps-query"), list = $("ps-list"), trigger = $("find-page");
   const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
   trigger.querySelector("kbd").textContent = shortcut;
-  trigger.title = "搜索页面 (" + shortcut + ")";
+  trigger.title = "搜索页面和操作 (" + shortcut + ")";
   let matches = [], active = 0;
+  // 小节：只列名字里看不出来在哪一页的。[页面, 小节, 名字, 关键词]
+  const sections = [
+    ["tts", "clone", "声音复刻", "复刻 克隆"], ["asr", "words", "断句和热词", "热词 停顿"], ["asr", "fix", "识别纠错", "纠错 替换"],
+    ["llm", "vision", "看图模型", "拍照 看图 视觉"], ["commands", "custom", "自定义口令", "快捷指令"], ["commands", "try", "试一试口令", "测试口令"],
+    ["kids", "rules", "儿童模式", "时间限制 睡觉"], ["album", "sources", "相册来源", "NAS SMB WebDAV Immich"], ["media", "sec", "媒体分区", "儿歌 分区"],
+  ];
+  // 操作：不改配置的直接做，会改东西的去到那一页，由原来的按钮来问
+  const themeTo = (t, name) => ({ name, terms: "主题 外观 颜色 theme", icon: "grid", run: () => { saveUi({ theme: t }); toast(`换成${name.slice(2)}了`); } });
+  const actions = [
+    themeTo("light", "换成浅色"), themeTo("dark", "换成深色"), themeTo("auto", "换成跟随系统"),
+    { name: "复制 OTA 地址", terms: "配网 设备连接 地址", icon: "tag", run: async () => { try { await copyText((await api("status")).addresses.ota); } catch (e) { toast(e.message, true); } } },
+    { name: "调内容宽度", terms: "布局 宽屏 width", icon: "width", wide: true, run: () => $("width-btn").click() },
+    { name: "界面设置", terms: "侧栏 密度 强调色 菜单顺序 隐藏", icon: "settings", run: () => $("ui-btn").click() },
+    { name: "退出登录", terms: "注销 logout", icon: "exit", run: () => $("logout").click() },
+  ];
+  const options = () => list.querySelectorAll("[role=option]");
   function select(i) {
     input.removeAttribute("aria-activedescendant");
     if (!matches.length) return;
     active = (i + matches.length) % matches.length;
-    for (const el of list.children) el.setAttribute("aria-selected", String(el === list.children[active]));
-    const option = list.children[active];
+    const all = options(), option = all[active];
+    for (const el of all) el.setAttribute("aria-selected", String(el === option));
     input.setAttribute("aria-activedescendant", option.id);
     option.scrollIntoView({ block: "nearest" });
   }
   const norm = (s) => s.normalize("NFKC").toLowerCase().replace(/[\s-]/g, "");
   function search() {
     const q = norm(input.value);
-    matches = [...$("nav").querySelectorAll("button[data-page]:not([hidden])")].filter((b) => {
+    const pages = [...$("nav").querySelectorAll("button[data-page]:not([hidden])")].filter((b) => {
       const k = b.dataset.page;
       return [PAGE_TITLES[k], k, hints[k] || "", NAV_GROUPS[navGroup(k)]?.[0] || ""].some((x) => norm(x).includes(q));
     });
-    if (q) matches.sort((a, b) => Number(norm(PAGE_TITLES[b.dataset.page]).includes(q)) - Number(norm(PAGE_TITLES[a.dataset.page]).includes(q)));
-    list.innerHTML = matches.map((b, i) => {
-      const k = b.dataset.page, group = NAV_GROUPS[navGroup(k)]?.[0] || "";
-      return `<div role="option" id="ps-${i}" data-index="${i}">${b.querySelector(".ico").outerHTML}<div><b>${esc(PAGE_TITLES[k])}</b><small>${esc(hints[k] || "")}</small></div>
-        <small class="ps-group">${k === page.name ? "当前页" : esc(group)}</small></div>`;
-    }).join("") || '<p class="muted">没有匹配的页面，试试「音色」或「备份」</p>';
+    if (q) pages.sort((a, b) => Number(norm(PAGE_TITLES[b.dataset.page]).includes(q)) - Number(norm(PAGE_TITLES[a.dataset.page]).includes(q)));
+    const hit = (...xs) => xs.some((x) => norm(x).includes(q)), shown = (k) => !$("nav").querySelector(`button[data-page="${k}"]`)?.hidden;
+    const subs = q ? sections.filter(([k, , name, terms]) => shown(k) && hit(name, terms)) : [];
+    const acts = actions.filter((a) => (!a.wide || innerWidth > 900) && hit(a.name, a.terms));
+    matches = [...pages, ...subs, ...acts];
+    let i = 0;
+    const option = (icon, name, sub, tail) => `<div role="option" id="ps-${i}" data-index="${i++}">${icon}<div><b>${esc(name)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</div>
+        <small class="ps-group">${esc(tail)}</small></div>`;
+    const group = (name, html) => html && `<div class="ps-h" role="presentation">${name}</div>${html}`;
+    list.innerHTML = group("页面", pages.map((b) => {
+      const k = b.dataset.page;
+      return option(b.querySelector(".ico").outerHTML, PAGE_TITLES[k], hints[k], k === page.name ? "当前页" : NAV_GROUPS[navGroup(k)]?.[0] || "");
+    }).join("")) + group("页面里的", subs.map(([k, , name]) => option(`<span class="ico">${glyph(k)}</span>`, name, "", PAGE_TITLES[k])).join(""))
+      + group("操作", acts.map((a) => option(`<span class="ico">${glyph(a.icon)}</span>`, a.name, "", "")).join(""))
+      || '<p class="muted">没有匹配的，试试「音色」「备份」或「深色」</p>';
     list.scrollTop = 0;
     select(0);
   }
   function choose(i) {
-    const b = matches[i];
-    if (!b || b.hidden) return;
+    const m = matches[i];
+    if (!m || m.hidden) return;
     dialog.close();
-    b.click();  // 保留原有的未保存确认、抽屉关闭和路由逻辑
+    if (Array.isArray(m)) location.hash = `#${m[0]}/${m[1]}`;
+    else if (m.run) m.run();
+    else m.click();  // 保留原有的未保存确认、抽屉关闭和路由逻辑
   }
   trigger.onclick = () => {
     if (dialog.open || $("app").classList.contains("hidden") || drawerOpen() || document.querySelector(".ddlg, .pd-pop")) return;

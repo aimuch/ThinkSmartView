@@ -1,0 +1,103 @@
+/* 公共组件的样子和状态，照 shadcn/ui（new-york）：button、alert-dialog、sonner、skeleton、switch、checkbox、tabs、sheet、command */
+:root {--ring:color-mix(in srgb,var(--accent) 55%,transparent);--overlay:#0b102080;--seg-on:var(--card)}
+:root[data-theme=dark] {--seg-on:#3a3c44}
+@media(prefers-color-scheme:dark) {:root:not([data-theme=light]) {--seg-on:#3a3c44}}
+.sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* 键盘焦点：每一处都看得见 */
+:is(button,a,summary,label,input[type=checkbox],input[type=range],[role=option],[tabindex]):focus-visible {outline:2px solid var(--ring);outline-offset:2px}
+:is(.in,select.in,textarea.in):focus-visible {outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 28%,transparent)}
+aside :is(button,a):focus-visible {outline-color:#8fb0ff}
+.btn {transition:background .15s,border-color .15s,color .15s,opacity .15s}
+.btn:not(.primary):hover:not(:disabled) {background:var(--soft)}
+.btn:active:not(:disabled) {opacity:.85}
+
+/* 开关和勾选框：仍是原生 checkbox，键盘、读屏、表单都不变 */
+#page input[type=checkbox],#drawer input[type=checkbox],.ddlg input[type=checkbox] {-webkit-appearance:none;appearance:none;flex:none;width:18px;height:18px;margin:0;border:1px solid var(--input-line,color-mix(in srgb,var(--muted) 55%,transparent));
+  border-radius:5px;background:var(--field) center/14px no-repeat;cursor:pointer;transition:background-color .15s,border-color .15s;vertical-align:-4px}
+#page input[type=checkbox]:checked,#drawer input[type=checkbox]:checked,.ddlg input[type=checkbox]:checked {background-color:var(--btn);border-color:var(--btn);
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 8.5 3 3 6-7'/%3E%3C/svg%3E")}
+#page input[type=checkbox]:disabled,#drawer input[type=checkbox]:disabled,.ddlg input[type=checkbox]:disabled {opacity:.5;cursor:not-allowed}
+:is(#page,#drawer) .switch>input[type=checkbox]:not([data-sample]) {position:relative;width:36px;height:20px;border-radius:99px;border-color:transparent;background:color-mix(in srgb,var(--muted) 38%,transparent)}
+:is(#page,#drawer) .switch>input[type=checkbox]:not([data-sample])::after {content:"";position:absolute;top:1px;left:1px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .16s ease}
+:is(#page,#drawer) .switch>input[type=checkbox]:not([data-sample]):checked {background:var(--btn)}
+:is(#page,#drawer) .switch>input[type=checkbox]:not([data-sample]):checked::after {transform:translateX(16px)}
+@media(forced-colors:active) {:is(#page,#drawer,.ddlg) input[type=checkbox] {-webkit-appearance:auto;appearance:auto}}
+
+/* 分段选择：底色一层、选中的浮起来，蓝色留给主按钮 */
+.seg {max-width:100%;overflow-x:auto;scrollbar-width:none;background:color-mix(in srgb,var(--muted) 12%,var(--card));border-color:transparent}
+.seg::-webkit-scrollbar {display:none}
+.seg button {white-space:nowrap;flex:none}
+.seg button.on {background:var(--seg-on);color:var(--text);box-shadow:0 1px 3px #0f172a26,0 0 0 1px var(--line)}
+.cli-row .seg button.on small {color:var(--muted)}
+
+/* 提示 */
+#toast {position:fixed;inset:auto 20px 20px auto;margin:0;padding:0;border:0;background:none;overflow:visible;width:min(380px,calc(100vw - 32px));display:none;flex-direction:column;gap:10px;pointer-events:none;color:inherit}
+#toast:popover-open {display:flex}
+.toast {display:grid;grid-template-columns:20px minmax(0,1fr) 24px;gap:10px;align-items:start;padding:13px 12px 13px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--text);
+  box-shadow:0 8px 28px #0f172a2e;font-size:14px;line-height:1.45;pointer-events:auto;overflow-wrap:anywhere;white-space:pre-line;animation:toast-in .22s cubic-bezier(.2,.8,.3,1)}
+.toast.out {opacity:0;transform:translateY(8px);transition:opacity .16s,transform .16s}
+.toast svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;display:block}
+.toast i {color:var(--ok)} .toast.err i {color:var(--err)} .toast.wait i {color:var(--muted)}
+.toast button {border:0;background:none;padding:2px;border-radius:6px;color:var(--muted);cursor:pointer}
+.toast button svg {width:16px;height:16px} .toast button:hover {color:var(--text);background:var(--soft)}
+.toast .spin {display:block;width:16px;height:16px;margin:2px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite}
+@keyframes toast-in {from {opacity:0;transform:translateY(14px)}}
+
+/* 确认框、输入框 */
+dialog.ask {width:min(440px,calc(100vw - 32px));padding:24px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);box-shadow:0 24px 65px #0003;overflow-wrap:anywhere}
+dialog.ask h2 {font-size:18px;line-height:1.4;margin:0}
+dialog.ask p {margin:8px 0 0;font-size:14px;line-height:1.65;color:var(--muted);white-space:pre-line}
+dialog.ask .in {margin-top:16px;width:100%}
+.ask-foot {display:flex;justify-content:flex-end;gap:8px;margin-top:22px}
+.ask-foot .btn.danger {background:var(--danger,#dc2626);border-color:transparent;color:#fff}
+.ask-foot .btn.danger:hover {background:#b91c1c}
+dialog:is(.ask,.power-dialog,#page-search)::backdrop {background:var(--overlay)}
+dialog:is(.ask,.power-dialog,#page-search)[open] {animation:pop-in .16s ease-out}
+dialog:is(.ask,.power-dialog,#page-search)[open]::backdrop {animation:fade-in .16s ease-out}
+@keyframes pop-in {from {opacity:0;transform:scale(.96)}}
+@keyframes fade-in {from {opacity:0}}
+
+/* 骨架 */
+.skel {display:flex;flex-direction:column;gap:12px;animation:fade-in .2s .15s both}
+.skel i {display:block;border-radius:10px;background:color-mix(in srgb,var(--muted) 16%,transparent);animation:pulse 1.8s ease-in-out infinite}
+.skel-row {display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+@keyframes pulse {50% {opacity:.45}}
+
+/* 命令面板的分组 */
+#ps-list .ps-h {padding:10px 12px 4px;font-size:12px;font-weight:500;color:var(--muted)}
+#ps-list [role=option] kbd {margin-left:auto;font:inherit;font-size:12px;color:var(--muted)}
+
+/* 手机：菜单从左边滑出来，分组和电脑上一样 */
+#menu-btn,#top-title {display:none}
+@media(max-width:900px) {
+  #menu-btn {display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:10px;border:0;background:none;color:#fff;cursor:pointer}
+  #menu-btn svg {width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  #top-title {display:block;flex:1;min-width:0;color:#fff;font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  aside .brand,.side-tools #width-btn {display:none}
+  aside #top-title {order:1} aside .side-tools {order:2} aside .side-foot {order:3}
+  aside #nav {position:fixed;inset:0 auto 0 0;z-index:2;width:min(290px,84vw);display:flex;flex-direction:column;gap:1px;padding:16px 12px calc(16px + env(safe-area-inset-bottom));background:var(--side);
+    overflow:hidden auto;overscroll-behavior:contain;transform:translateX(-102%);visibility:hidden;transition:transform .22s ease,visibility 0s .22s;box-shadow:12px 0 40px #0006}
+  aside #nav button {width:100%;padding:8px;font-size:15px;flex:none}
+  aside #nav button.active {box-shadow:none}
+  aside #nav .ico {display:grid} aside #nav .nav-g {display:block;margin-top:12px}
+  aside::after {content:"";position:fixed;inset:0;z-index:1;background:var(--overlay);opacity:0;pointer-events:none;transition:opacity .22s}
+  aside.nav-open {z-index:40}
+  aside.nav-open::after {opacity:1;pointer-events:auto}
+  aside.nav-open #nav {transform:none;visibility:visible;transition:transform .22s ease}
+  .st-banner-t {flex:1 1 200px} .st-banner .st-chips {width:100%}
+  .u-panel>.h {flex-wrap:wrap}
+  #page :is(.mono,code,.kv>*) {min-width:0;overflow-wrap:anywhere}
+  .c-tabs {max-width:100%;overflow-x:auto;scrollbar-width:none} .c-tabs button {flex:none}
+}
+@media(max-width:600px) {
+  #toast {inset:auto 16px calc(16px + env(safe-area-inset-bottom)) 16px;width:auto}
+  .ask-foot {flex-direction:column-reverse} .ask-foot .btn {padding-block:11px}
+}
+@media(prefers-reduced-motion:reduce) {
+  .toast,.skel,.skel i,dialog[open],dialog[open]::backdrop {animation:none!important}
+  aside #nav,aside::after {transition:none!important}
+}
+
+/* 设备列表：有新版本可以装 */
+.fm-row em {display:inline-block;margin-left:6px;padding:1px 7px;border-radius:99px;font-style:normal;font-size:11px;color:var(--accent);background:var(--accent-soft);white-space:nowrap}

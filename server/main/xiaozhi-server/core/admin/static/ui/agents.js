@@ -100,11 +100,14 @@ function renderAgentForm(box, d, root) {
       out(r.ok ? `<span style="color:var(--ok)">✓ ${r.seconds} 秒：${esc(r.reply)}</span>` : `<span style="color:var(--err)">✗ ${esc(r.error)}</span>`); }
     catch (err) { out(`<span style="color:var(--err)">${esc(err.message)}</span>`); }
   });
-  if ($("ag-del")) $("ag-del").onclick = (e) => busy(e.target, async () => {
-    if (!confirm(`删掉「${a.name}」？它的称呼也一起删掉。`)) return;
-    try { await api("agents/delete", { entry: a.entry }); agentEdit = null; toast("已删除"); await renderAgents(root); }
-    catch (err) { out(`<span style="color:var(--err)">${esc(err.message)}</span>`); }
-  });
+  if ($("ag-del")) $("ag-del").onclick = async (e) => {
+    const btn = e.currentTarget;
+    if (!(await ask(`删掉「${a.name}」？`, { text: "它的称呼也一起删掉。", ok: "删掉", danger: true }))) return;
+    busy(btn, async () => {
+      try { await api("agents/delete", { entry: a.entry }); agentEdit = null; toast("已删除"); await renderAgents(root); }
+      catch (err) { out(`<span style="color:var(--err)">${esc(err.message)}</span>`); }
+    });
+  };
 }
 
 // ---------- Grok Bot ----------
@@ -154,7 +157,7 @@ async function renderGrokBot(root) {
   });
   if ($("gb-cancel")) $("gb-cancel").onclick = async () => { await api("grokbot/login/cancel", {}); await openPage("grokbot", true); };
   if ($("gb-logout")) $("gb-logout").onclick = async () => {
-    if (!confirm("退出登录会删除本机保存的凭证，之后设备叫不到 Grok Bot（正在进行的对话会做完）。确定吗？")) return;
+    if (!(await ask("退出 Grok Bot 登录？", { text: "会删除本机保存的凭证，之后设备叫不到 Grok Bot。正在进行的对话会做完。", ok: "退出登录", danger: true }))) return;
     await api("grokbot/logout", {}); await openPage("grokbot", true);
   };
   if ($("gb-refresh")) $("gb-refresh").onclick = (e) => busy(e.target, async () => {
@@ -223,7 +226,7 @@ async function renderMemory(root) {
         x.memory = r.memory; delete edits[dev];
         toast(text ? "已保存，下一次提问就用新的记忆" : "记忆已清空"); draw();
       });
-      card.querySelector("[data-history]").onclick = () => openDrawer(`最近对话 · ${dev}`, '<p class="muted">加载中…</p>', async (body) => {
+      card.querySelector("[data-history]").onclick = () => openDrawer(`最近对话 · ${dev}`, skeletonRows(5), async (body) => {
         try {
           const h = await api("memory/history?device=" + encodeURIComponent(dev));
           const ROLE = { user: "问", bot: "答" };
@@ -234,7 +237,7 @@ async function renderMemory(root) {
         } catch (err) { body.innerHTML = `<div class="banner err">${esc(err.message)}</div>`; }
       });
       card.querySelector("[data-save]").onclick = (e) => save(e.currentTarget, ta.value);
-      card.querySelector("[data-clear]").onclick = (e) => { if (confirm(`清空 ${dev} 的记忆？聊天记录不受影响。`)) save(e.currentTarget, ""); };
+      card.querySelector("[data-clear]").onclick = async (e) => { const btn = e.currentTarget; if (await ask(`清空 ${dev} 的记忆？`, { text: "聊天记录不受影响。", ok: "清空", danger: true })) save(btn, ""); };
     });
   };
   draw();

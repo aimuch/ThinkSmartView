@@ -204,15 +204,15 @@ async function renderMedia(root) {
     }));
     root.querySelectorAll("[data-playstyle]").forEach((s) => (s.onchange = () => save({ op: "section", id: s.dataset.playstyle, play: s.value }, "改好了")));
     root.querySelectorAll("[data-kid]").forEach((b) => (b.onclick = () => { const s = d.sections.find((x) => x.id === b.dataset.kid); save({ op: "section", id: s.id, kid: !s.kid }, `挪到${s.kid ? "大人区" : "儿童区"}了`); }));
-    root.querySelectorAll("[data-rename]").forEach((b) => (b.onclick = () => {
-      const s = d.sections.find((x) => x.id === b.dataset.rename), name = prompt("分区的名字（说这个名字就能放）", s.name);
-      if (name && name.trim() !== s.name) save({ op: "section", id: s.id, name: name.trim() }, "改好了");
+    root.querySelectorAll("[data-rename]").forEach((b) => (b.onclick = async () => {
+      const s = d.sections.find((x) => x.id === b.dataset.rename), name = await ask("给分区改名", { text: "说这个名字就能放。", ok: "保存", input: { value: s.name } });
+      if (name && name !== s.name) save({ op: "section", id: s.id, name }, "改好了");
     }));
-    root.querySelectorAll("[data-add-sec]").forEach((b) => (b.onclick = () => {
-      const name = prompt(`新分区的名字（${b.dataset.addSec === "1" ? "儿童区" : "大人区"}，比如「国学」「科普」）`);
-      if (name && name.trim()) save({ op: "add_section", name: name.trim(), kid: b.dataset.addSec === "1" }, "加好了：把文件夹加进去就能放");
+    root.querySelectorAll("[data-add-sec]").forEach((b) => (b.onclick = async () => {
+      const name = await ask(`加一个${b.dataset.addSec === "1" ? "儿童区" : "大人区"}分区`, { text: "说这个名字就能放。", ok: "加上", input: { placeholder: "比如 国学、科普" } });
+      if (name) save({ op: "add_section", name, kid: b.dataset.addSec === "1" }, "加好了：把文件夹加进去就能放");
     }));
-    root.querySelectorAll("[data-del-sec]").forEach((b) => (b.onclick = () => { if (confirm("删掉这个分区？里面的歌和视频不会删，只是不在这个分区了。")) save({ op: "delete_section", id: b.dataset.delSec }, "删掉了"); }));
+    root.querySelectorAll("[data-del-sec]").forEach((b) => (b.onclick = async () => { if (await ask("删掉这个分区？", { text: "里面的歌和视频不会删，只是不在这个分区了。", ok: "删掉", danger: true })) save({ op: "delete_section", id: b.dataset.delSec }, "删掉了"); }));
     root.querySelectorAll("[data-src]").forEach((b) => (b.onclick = () => { nav.src = b.dataset.src; nav.tab = "folders"; nav.stack = []; load(); }));
     root.querySelectorAll("[data-mtab]").forEach((b) => (b.onclick = () => { nav.tab = b.dataset.mtab; nav.stack = []; load(); }));
     root.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => { nav.stack.push({ type: b.dataset.type, id: b.dataset.open, name: b.dataset.name }); load(); }));
@@ -235,11 +235,11 @@ async function renderMedia(root) {
       draw();
     }));
     root.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
-      if (!confirm("从网关本机删掉这一项？删了就没了。")) return;
+      if (!(await ask("从网关本机删掉这一项？", { text: "删了就找不回来了。", ok: "删掉", danger: true }))) return;
       try { await api("media/local", { op: "delete", id: b.dataset.del }); d = await api("media"); load(); toast("删掉了"); } catch (e) { toast(e.message, true); }
     }));
     if ($("mu-mkdir")) $("mu-mkdir").onclick = async () => {
-      const name = prompt("新文件夹的名字（比如「儿歌」）"); if (!name) return;
+      const name = await ask("新建文件夹", { ok: "新建", input: { placeholder: "比如 儿歌" } }); if (!name) return;
       const cur = nav.stack[nav.stack.length - 1];
       try { await api("media/local", { op: "mkdir", dir: cur ? cur.id : "l.", name }); load(); } catch (e) { toast(e.message, true); }
     };

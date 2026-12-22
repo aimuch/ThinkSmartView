@@ -101,3 +101,72 @@ def test_reboot_needs_new_boot_id_and_offline_is_not_proof(manager):
     assert m.view('b')['job']['state'] == 'accepted'
     assert not m.heartbeat('b', dict(instance='new', boot='boot-1'))
     assert m.view('b')['job']['state'] != 'done'
+
+
+IDLE = dict(state='done', version='0.1.744', message='已更新到 0.1.744', progress=None, time=1)
+OFFER = dict(client='0.1.745', system='0.2.34', job=IDLE)
+
+
+def installing(m, update=OFFER):
+    m.heartbeat('a', CAP, update)
+    token = m.request('a', 'install', 'login', prepare=True)['token']
+    m.request('a', 'install', 'login', token=token)
+    return m.heartbeat('a', CAP, update)
+
+
+def test_install_follows_the_updater_across_restarts(manager):
+    m, _ = manager
+    cmd = installing(m)
+    assert (cmd['client'], cmd['system']) == ('0.1.745', '0.2.34')
+    assert not m.acknowledge('a', dict(**cmd, state='done'))
+    assert m.acknowledge('a', dict(**cmd, state='accepted'))
+    m.heartbeat('a', CAP, OFFER)                                    # 上一次更新的结果，不能当成这一次的
+    assert m.view('a')['job']['state'] == 'accepted'
+    m.heartbeat('a', CAP, {**OFFER, 'job': dict(state='downloading', message='正在下载', progress=.4, time=2)})
+    assert m.view('a')['job']['message'] == '正在下载 40%'
+    m.heartbeat('a', dict(instance='new', boot='boot-1'),           # 系统层先装完，客户端还没装
+                dict(client='0.1.745', system='', job=dict(state='done', version='0.2.34', time=3)))
+    assert m.view('a')['job']['state'] == 'accepted'
+    m.heartbeat('a', dict(instance='newer', boot='boot-2'),
+                dict(client='', system='', job=dict(state='done', version='0.1.745', message='', time=4)))
+    assert m.view('a')['job'] == {**m.view('a')['job'], 'state': 'done', 'message': '已更新到 系统层 0.2.34、客户端 0.1.745'}
+
+
+@pytest.mark.parametrize('state', ['failed', 'rolled_back'])
+def test_install_failure_is_reported(manager, state):
+    m, _ = manager
+    cmd = installing(m)
+    m.acknowledge('a', dict(**cmd, state='accepted'))
+    m.heartbeat('a', dict(instance='new', boot='boot-1'), {**OFFER, 'job': dict(state=state, message='自检没过', time=2)})
+    assert (m.view('a')['job']['state'], m.view('a')['job']['message']) == ('failed', '自检没过')
+
+
+def test_install_lost_ack_and_timeout(manager):
+    m, clock = manager
+    installing(m)
+    m.heartbeat('a', CAP, {**OFFER, 'job': dict(state='preparing', message='正在准备', time=2)})
+    assert m.view('a')['job']['state'] == 'accepted'
+    clock[0] += 1501
+    assert m.view('a')['job']['state'] == 'unknown'
+
+
+def test_install_needs_an_offer_and_a_matching_confirmation(manager):
+    m, _ = manager
+    for update in (None, 'x', dict(client='', system=''), dict(client='0.1.745; reboot', system=['0.2.34'])):
+        m.heartbeat('a', CAP, update)
+        with pytest.raises(ValueError):
+            m.request('a', 'install', 'login', prepare=True)
+    m.heartbeat('a', CAP, OFFER)
+    with pytest.raises(ValueError):
+        m.request('a', 'install', 'login')
+    token = m.request('a', 'install', 'login', prepare=True)['token']
+    m.heartbeat('a', CAP, {**OFFER, 'client': '0.1.746'})           # 确认框开着时又出了新版本
+    with pytest.raises(ValueError):
+        m.request('a', 'install', 'login', token=token)
+
+
+async def test_update_is_offered_on_the_status_page(client):
+    await client.post('/admin/api/setup', json={'password': 'pass-1234'})
+    await client.post('/kiosk/reports', json=dict(device='a', control=CAP, update=OFFER))
+    items = (await (await client.get('/admin/api/status')).json())['attention']
+    assert [i['sub'] for i in items if i['text'].endswith('可以更新')] == ['客户端 0.1.745、系统层 0.2.34']
