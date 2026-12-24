@@ -21,6 +21,7 @@ MAX_EVENTS = 300
 MAX_LAT = 400          # 每小时最多留这么多个耗时
 MAX_TURNS = 2000       # 每段耗时最多留这么多次对话（设计画布第 78 块）
 STAGES = ("asr", "prep", "llm", "tts")
+DETAILS = ("quiet", "gather", "synth")     # 细分：判断说完等的静音；大模型第一个字到凑齐第一句；第一句开始合成到出声
 
 _lock = threading.RLock()
 _d = None
@@ -157,7 +158,7 @@ def history_snapshot(since):
 def stages(marks: dict, now: float, device: str = "", t: float = None):
     """一次对话每段多少毫秒（设计画布第 78 块）。marks：said 说完、text 识别出字、llm 开始问大模型、first 说出第一句
     （都是 monotonic 秒），now 第一段语音发出去。没问大模型（本地命令）的大模型那段记 None，理解算到合成开始前。
-    只记时间、设备，不记说了什么。"""
+    quiet 是判断说完之前等的静音（毫秒，不在四段里）；synth 是第一句凑齐、开始合成的时刻。只记时间、设备，不记说了什么。"""
     try:
         said, text = marks.get("said"), marks.get("text")
         if said is None or text is None or now < said or now - said > 120:
@@ -168,8 +169,12 @@ def stages(marks: dict, now: float, device: str = "", t: float = None):
             row = [ms(said, text), ms(text, llm), ms(llm, first), ms(first, now)]
         else:
             row = [ms(said, text), ms(text, now), None, 0]
+        synth, quiet = marks.get("synth"), marks.get("quiet")
+        detail = [quiet if isinstance(quiet, int) and 0 <= quiet <= 60000 else None,
+                  ms(first, synth) if row[2] is not None and synth is not None and first <= synth else None,
+                  ms(synth, now) if synth is not None and synth <= now else None]
         with _lock:
-            _load()["turns"].append([int(time.time() if t is None else t), device[-5:], *row, bool(marks.get("tool")), device_key(device)])
+            _load()["turns"].append([int(time.time() if t is None else t), device[-5:], *row, bool(marks.get("tool")), device_key(device), *detail])
             _touch()
     except Exception:  # noqa: BLE001
         pass
@@ -184,9 +189,14 @@ def stage_view(since: float, recent: int = 8) -> dict:
         return xs[min(len(xs) - 1, int(len(xs) * q))] if xs else None
     out = {k: {"median": _median([r[2 + i] for r in rows if r[2 + i] is not None]), "p90": pct([r[2 + i] for r in rows], .9)}
            for i, k in enumerate(STAGES)}
+    # 后加的三项：以前的记录没有
+    details = {}
+    for i, k in enumerate(DETAILS):
+        xs = [r[8 + i] for r in rows if len(r) > 8 + i and r[8 + i] is not None]
+        details[k] = {"n": len(xs), "median": _median(xs), "p90": pct(xs, .9)}
     totals = [sum(v for v in r[2:6] if v is not None) for r in rows]
     return {"n": len(rows), "local": sum(1 for r in rows if r[4] is None), "tool": sum(1 for r in rows if r[6]),
-            "stages": out, "total": {"median": _median(totals), "p90": pct(totals, .9)},
+            "stages": out, "details": details, "total": {"median": _median(totals), "p90": pct(totals, .9)},
             "recent": [{"t": r[0], "device": r[1], "asr": r[2], "prep": r[3], "llm": r[4], "tts": r[5], "tool": r[6]} for r in rows[-recent:]][::-1]}
 
 

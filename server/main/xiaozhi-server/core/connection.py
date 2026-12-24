@@ -1832,6 +1832,7 @@ class ConnectionHandler:
         self.asr_voice_end = 0
         self.asr_segment_start = 0
         self.asr_segments = []
+        self.asr_early = None
 
         self.logger.bind(tag=TAG).debug("All audio states reset.")
 

@@ -432,6 +432,9 @@ ASR:
     # [xiaozhi-hub] 边说边识别：句中停顿 300 毫秒就先识别前面这段，说完只剩最后一段，长句快 1.5～3 秒。
     # 代价是跨段没有上下文，偶尔认错同音字（合成声 36 条长句字错率 0.09% → 0.46%，多出来的都是"她/他/它"）。填 0 关闭
     segment_pause_ms: 300
+    # [xiaozhi-hub] 提前识别：停顿 100 毫秒就先把整句送去识别，判定说完时结果多半已经好了；接着又说话，这次的就作废重来。
+    # 认的都是整句，不切段。代价是句中每次停顿多算一遍，所以只在 segment_pause_ms 是 0（不切段、机器够快）时起作用。填 0 关闭
+    early_ms: 100
     # 热词在后台“语音识别”页维护，所有支持热词的识别共用（配置顶层的 asr_hotwords，默认列表见 core/agent/asr_text.py）
   DoubaoASR:
     # 可以在这里申请相关Key等信息
@@ -819,6 +822,8 @@ TTS:
     type: edge
     voice: zh-CN-XiaoxiaoNeural
     output_dir: tmp/
+    # [xiaozhi-hub] 边合成边播：开口说话时就连好 Edge，收到第一块声音就开始放（约快 1 秒）。出错自动退回整段合成。填 false 关闭
+    stream: true
     # language: "中文"  # 指定输出语种,如:中文、英语、日语、韩语等,请根据所选音色支持的语言进行设置,不填则默认为中文
   DoubaoTTS:
     # 定义TTS API类型

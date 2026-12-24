@@ -23,6 +23,8 @@ from core.agent.asr_text import correct_and_record  # [xiaozhi-hub]
 from core.utils import reply_echo, turn_gen  # [xiaozhi-hub]
 from typing import Optional, Tuple, List, NamedTuple, TYPE_CHECKING
 
+import numpy as np
+
 
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
@@ -38,6 +40,22 @@ SEGMENT_MIN_BYTES = 16000 * 2  # [xiaozhi-hub] 边说边识别：不到 1 秒的
 # [xiaozhi-hub] 切在最后有声音之后 0.15 秒：停顿确认时（静音满 segment_pause_ms）下一个字可能已经开头了，
 # VAD 判定有声音要滞后约 0.1 秒，切在当下会把它的开头切进上一段（"我， 我要"）
 SEGMENT_CUT_BYTES = 16000 * 2 * 15 // 100
+# [xiaozhi-hub] 提前识别（early_ms）：只对 0.9～15 秒的话做。太短的本来就不识别，太长的每停一下都要从头认一遍，不划算
+EARLY_MIN_BYTES = 1920 * 15
+EARLY_MAX_BYTES = 16000 * 2 * 15
+EARLY_FLOOR = 60        # 尾音响度（均方根）低于这个一律算安静
+
+
+class EarlyResult(NamedTuple):
+    """[xiaozhi-hub] 停顿刚开始时就送去识别的整句。"""
+    voice_end: int      # 送去时最后有声音的位置（asr_voice_end）；之后又说话了就变了
+    tail: bytes         # 送去时后面已经有的静音
+    future: object
+
+
+def _rms(pcm: bytes) -> float:
+    x = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32)
+    return float(np.sqrt(np.mean(x * x))) if len(x) else 0.0
 
 
 async def send_vad_event(conn: "ConnectionHandler", state: str, reason: str = None):
@@ -120,6 +138,9 @@ class ASRProviderBase(ABC):
             conn.asr_audio.append(pcm_frame)
             if audio_have_voice:
                 conn.asr_voice_end = len(conn.asr_audio)  # [xiaozhi-hub] 最后一帧有声音的位置
+                warm = getattr(getattr(conn, "tts", None), "warm", None)
+                if warm:
+                    warm()      # [xiaozhi-hub] 开口了：语音合成的连接先建好，回话时不用等
 
             # 如果没有语音，且之前也没有声音，缓存部分音频
             if not audio_have_voice and not conn.client_have_voice:
@@ -128,6 +149,7 @@ class ASRProviderBase(ABC):
 
             if conn.asr.interface_type != InterfaceType.STREAM and not conn.client_voice_stop:
                 self._maybe_decode_segment(conn)
+                self._maybe_recognise_early(conn, audio_have_voice)
 
             # 自动模式下通过VAD检测到语音停止时触发识别
             if conn.asr.interface_type != InterfaceType.STREAM and conn.client_voice_stop:
@@ -143,7 +165,11 @@ class ASRProviderBase(ABC):
                     # 最后一段切完后没再说话：剩下的只是静音，不用再识别
                     done = len(pcm_bytes) if segments and voice_end <= start else \
                         sum(len(f) for f in conn.asr_audio[:start])
-                    await self.handle_voice_stop(conn, [pcm_bytes], segments=segments, segmented_bytes=done)
+                    heard = getattr(conn, "vad_last_voice_time", 0)
+                    conn.quiet_ms = max(0, round(time.time() * 1000 - heard)) if heard else None    # 等静音等了多久（health.stages）
+                    early = self._take_early(conn, voice_end)
+                    await self.handle_voice_stop(conn, [pcm_bytes], segments=segments, segmented_bytes=done,
+                                                 **({"early": early} if early else {}))
                 else:
                     await send_vad_event(conn, "empty")  # [xiaozhi-hub] 太短（咳一声）：不识别
                 conn.reset_audio_states()
@@ -174,13 +200,60 @@ class ASRProviderBase(ABC):
         conn.asr_segment_start = end
         logger.bind(tag=TAG).debug(f"边说边识别：第 {len(conn.asr_segments)} 段 {len(pcm) / 32000:.1f} 秒")
 
+    def _maybe_recognise_early(self, conn: "ConnectionHandler", have_voice: bool):
+        """[xiaozhi-hub] 提前识别：刚停顿 early_ms 就把整句先送去识别，不等 VAD 判定说完；真说完了，结果多半已经好了。
+        接着又说话，这次的结果就作废，下次停顿再来。和「边说边识别」不同：每次都认整句，不切段，不丢上下文。
+        一个连接同时只算一份。只用于能直接识别 PCM 的本地模型；要留录音文件时不做（录音是整句识别时存的）。"""
+        early_ms = getattr(self, "early_ms", 0)
+        if have_voice or not early_ms or getattr(self, "segment_pause_ms", 0) or not hasattr(self, "recognize_pcm") \
+                or not getattr(self, "delete_audio_file", True):
+            return
+        voice_end = getattr(conn, "asr_voice_end", 0)
+        if not voice_end or sum(len(f) for f in conn.asr_audio[voice_end:]) < early_ms * 32:
+            return
+        last = getattr(conn, "asr_early", None)
+        if last and (last.voice_end == voice_end or not last.future.done()):
+            return      # 这次停顿送过了，或者上一份还没算完
+        voice, tail = b"".join(conn.asr_audio[:voice_end]), b"".join(conn.asr_audio[voice_end:])
+        if not EARLY_MIN_BYTES < len(voice) + ASR_TAIL_BYTES <= EARLY_MAX_BYTES:
+            return
+        # 尾部凑够和正式识别一样的 0.3 秒：接着重复已经收到的静音。补零不行，识别会漏掉句末标点
+        padded = (tail * (ASR_TAIL_BYTES // len(tail) + 1))[:ASR_TAIL_BYTES]
+        future = asyncio.get_running_loop().run_in_executor(None, self.recognize_pcm, voice + padded)
+        future.add_done_callback(lambda f: f.cancelled() or f.exception())     # 作废的那份出错不用报
+        conn.asr_early = EarlyResult(voice_end, tail, future)
+
+    def _take_early(self, conn: "ConnectionHandler", voice_end: int):
+        """判定说完了：提前识别的那份还能用就给它的 future，不能用返回 None（照常识别）。"""
+        early = getattr(conn, "asr_early", None)
+        conn.asr_early = None
+        if not early or early.voice_end != voice_end:
+            return None
+        rest = b"".join(conn.asr_audio[voice_end:])[len(early.tail):ASR_TAIL_BYTES]
+        if _rms(rest) > max(EARLY_FLOOR, 2 * _rms(early.tail)):
+            logger.bind(tag=TAG).info("提前识别作废：后面的静音里还有声音，整句重新识别")
+            return None
+        return early.future
+
+    async def _early_or_again(self, early, asr_audio_task, session_id):
+        try:
+            text = await early
+        except Exception as e:  # noqa: BLE001
+            logger.bind(tag=TAG).warning(f"提前识别出错，重新识别: {e}")
+            text = ""
+        if text:
+            health.record("asr", True)
+            return text, None
+        return await self.speech_to_text_wrapper(asr_audio_task, session_id)
+
     # 处理语音停止
     async def handle_voice_stop(self, conn: "ConnectionHandler", asr_audio_task: List[bytes],
-                                segments=None, segmented_bytes: int = 0):
+                                segments=None, segmented_bytes: int = 0, early=None):
         """并行处理ASR和声纹识别
 
         [xiaozhi-hub] segments：说话期间已经送去识别的前几段（future），asr_audio_task 的前 segmented_bytes
-        字节就是它们；这里只识别剩下的部分，再按顺序拼起来。"""
+        字节就是它们；这里只识别剩下的部分，再按顺序拼起来。
+        early：停顿刚开始时就送去识别的整句（future，见 _maybe_recognise_early），没认出字时照常识别。"""
         reject_reason = None      # [xiaozhi-hub] turn_filter 拦下这句的原因
         try:
             total_start_time = time.monotonic()
@@ -205,6 +278,8 @@ class ASRProviderBase(ABC):
                 async def nothing():
                     return "", None
                 asr_task = nothing()
+            elif early is not None:
+                asr_task = self._early_or_again(early, asr_audio_task, conn.session_id)
             else:
                 asr_task = self.speech_to_text_wrapper(
                     asr_audio_task, conn.session_id
@@ -221,6 +296,9 @@ class ASRProviderBase(ABC):
             else:
                 asr_result = await asr_task
                 voiceprint_result = None
+
+            if early is not None:
+                logger.bind(tag=TAG).info(f"提前识别：判定说完后又等了 {(time.monotonic() - total_start_time) * 1000:.0f} 毫秒")
 
             # 记录识别结果 - 检查是否为异常
             if isinstance(asr_result, Exception):

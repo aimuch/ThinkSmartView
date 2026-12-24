@@ -97,6 +97,20 @@ def test_stage_timings():
     assert v["total"]["median"] == 2000
 
 
+def test_stage_details():
+    """细分：等静音、凑第一句、第一句合成。旧记录没有这三项，照样能看；没有的项不算进次数。"""
+    t0 = 1000.0
+    health.stages({"said": t0, "text": t0 + .1, "llm": t0 + .1, "first": t0 + .6, "synth": t0 + .9, "quiet": 310}, t0 + 1.2, "dev-1")
+    health.stages({"said": t0, "text": t0 + .1, "synth": t0 + .2, "quiet": None}, t0 + .5, "dev-1")       # 口令
+    health._load()["turns"].append([int(time.time()), "dev-1", 100, 0, 500, 600, False, "k"])             # 升级前的记录
+    v = health.stage_view(time.time() - 60)
+    assert v["n"] == 3
+    d = v["details"]
+    assert d["quiet"] == {"n": 1, "median": 310, "p90": 310}
+    assert d["gather"]["n"] == 1 and d["gather"]["median"] == 300
+    assert d["synth"]["n"] == 2 and d["synth"]["median"] == 300
+
+
 def test_replay_preserves_scope_and_ambiguous_old_ids():
     from core.admin.replay import project
 

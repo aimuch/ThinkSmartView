@@ -87,6 +87,7 @@ function fleetDetail(x,h,d,connected,sending,shooting) {
     <section><div class="fm-heading">${glyph("status")}设备健康<small>${h.waiting?"等待重启后的首次上报":h.at?(stale?"上次上报 ":"更新于 ")+fleetTime(h.at):"暂无上报"}</small></div>
       <div class="fm-meters">${metric("chip","CPU",h.cpu,"%",85,60)}${metric("server","内存",h.mem,"%",92,80)}${metric("temp","温度",h.temp,"°C",70,55)}</div>
       <dl>${line("网络",wifi)}${line("运行时间",uptime(h.uptime))}
+      ${h.reply?.n?line("说完到出声",`${(h.reply.median/1000).toFixed(1)} 秒（最近 ${h.reply.n} 次的中位数）`):""}
       ${line("版本",[x.version && "客户端 "+x.version,h.system && "系统 "+h.system].filter(Boolean).join(" · "))}
       ${line("上报时界面",[screen,h.quiet?.mute?"静音":"",h.quiet?.dnd?"勿扰":"",HEALTH_STATE[h.state]].filter(Boolean).join(" · "))}</dl>
       <a class="fm-link" href="#replay${x.history_key?"/device-"+encodeURIComponent(x.history_key):""}">${glyph("replay")}${x.history_key?"回看这台设备":"查看运行记录"}${glyph("next")}</a></section>

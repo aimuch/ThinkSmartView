@@ -266,10 +266,13 @@ function timingHtml(timing, by) {
     return `<div class="tm-row"><span>${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}${r.llm == null ? " · 口令" : r.tool ? " · 工具" : ""}</span>
       <div class="tm-mini" style="width:${Math.max(4, (tot / maxT) * 100)}%">${STAGE_META.map(([k, , c]) => r[k] ? `<i style="flex:${r[k]};background:${c}"></i>` : "").join("")}</div><b>${secs(tot)}</b></div>`;
   }).join("");
+  // 细分（health.py 的 DETAILS）：升级网关以后的对话才有
+  const D = w.details || {}, detail = [["quiet", "判断说完之前等的静音"], ["gather", "大模型开口到凑齐第一句"], ["synth", "第一句开始合成到出声"]]
+    .filter(([k]) => D[k] && D[k].n).map(([k, n]) => `${n} <b>${secs(D[k].median)}</b>（慢的时候 ${secs(D[k].p90)}）`).join(" · ");
   return `<div class="card u-panel tm"><div class="h">说完到开始回话 <b class="tm-total">${secs(w.total.median)}</b>
       <span>${timingWin === "day" ? "最近 24 小时" : "最近 7 天"}的中位数 · ${w.n} 次对话${w.local ? `（${w.local} 次是口令，没问大模型）` : ""} · 慢的时候 ${secs(w.total.p90)}</span>${tabs}</div>
-    ${bar}<div class="tm-cards">${cards}</div>
-    <div class="tm-recent"><div class="muted small">最近几次 · 一格一段，颜色同上；只记时间，不记说了什么。设备上判断「说完」的那 0.6 秒和放出来的时间不在里面。</div>${recent}</div></div>`;
+    ${bar}<div class="tm-cards">${cards}</div>${detail ? `<p class="muted small" style="margin:10px 16px 0">细分：${detail}</p>` : ""}
+    <div class="tm-recent"><div class="muted small">最近几次 · 一格一段，颜色同上；只记时间，不记说了什么。判断「说完」等的静音、设备放出来的延迟不在里面；连这些一起算的「说完到出声」看设备页每台的设备健康。</div>${recent}</div></div>`;
 }
 async function renderHow(root) {
   const d = await api("pipeline");

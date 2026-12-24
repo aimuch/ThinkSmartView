@@ -70,6 +70,8 @@ class ASRProvider(ASRProviderBase):
         self.delete_audio_file = delete_audio_file
         # [xiaozhi-hub] 边说边识别：句中停顿这么久就先识别前面这段（毫秒，0 关闭），见 ASRProviderBase
         self.segment_pause_ms = int(config.get("segment_pause_ms") or 0)
+        # [xiaozhi-hub] 提前识别：停顿这么久就先把整句送去识别（毫秒，0 关闭；开着边说边识别时不用它），见 ASRProviderBase
+        self.early_ms = int(config.get("early_ms") or 0)
 
         # 确保输出目录存在
         os.makedirs(self.output_dir, exist_ok=True)

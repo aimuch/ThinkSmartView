@@ -4,6 +4,7 @@ import math
 import uuid
 import queue
 import asyncio
+import time
 import threading
 import traceback
 
@@ -14,7 +15,7 @@ from typing import Callable, Any, Optional
 from abc import ABC, abstractmethod
 from config.logger import setup_logging
 from core.agent import health
-from core.utils import opus_encoder_utils, pcm_gain, tts_phrase_cache
+from core.utils import mp3_decode, opus_encoder_utils, pcm_gain, tts_phrase_cache
 from core.utils.tts import MarkdownCleaner, convert_percentage_to_range
 from core.utils.output_counter import add_device_output
 from core.handle.reportHandle import enqueue_tts_report
@@ -133,18 +134,26 @@ class TTSProviderBase(ABC):
         # 使用正则一次性替换，避免重复遍历和部分匹配问题
         if self._correct_words_pattern:
             text = self._correct_words_pattern.sub(lambda m: self.correct_words[m.group(0)], text)
+        marks = getattr(self.conn, "turn_marks", None)
+        if marks is not None:       # [xiaozhi-hub] 第一句凑齐、开始合成的时刻（health.stages）
+            marks.setdefault("synth", time.monotonic())
         max_repeat_time = 5
         if self.delete_audio_file and self.audio_file_type != "p3":
+            # [xiaozhi-hub] 能边合成边播就边合成边播；中途断了，下面整段重新合成，从断的地方接着放
+            played = self._stream_segment(text, original_text, opus_handler)
+            if played is None:
+                return None
             # [xiaozhi-hub] 合成 → 进程内解码成 PCM（短句走缓存）→ 用本连接的编码器编成 Opus
             while max_repeat_time > 0:
                 try:
                     pcm = self._synthesize_pcm(text, self.conn.sample_rate)
                     if pcm:
                         # 使用原始文本用于显示/上报
-                        self.tts_audio_queue.put((SentenceType.FIRST, None, original_text, getattr(self, 'current_sentence_id', None)))
+                        if not played:
+                            self.tts_audio_queue.put((SentenceType.FIRST, None, original_text, getattr(self, 'current_sentence_id', None)))
                         packets = []
                         pcm_to_data_stream(
-                            pcm,
+                            pcm[played:],
                             is_opus=True,
                             callback=lambda p: (packets.append(1), opus_handler(p)),
                             sample_rate=self.conn.sample_rate,
@@ -234,6 +243,85 @@ class TTSProviderBase(ABC):
                 logger.bind(tag=TAG).error(f"Failed to generate TTS file: {e}")
                 return None
     
+    def warm(self):
+        """[xiaozhi-hub] 听到说话了，马上可能要合成：子类可以先把连接建好（见 edge.py）。每帧都会调，要快。"""
+
+    def stream_mp3(self, text):
+        """[xiaozhi-hub] 边合成边一块一块给 MP3 的生成器；None 表示不支持，照旧整段合成（见 edge.py）。"""
+        return None
+
+    def _segment_stale(self) -> bool:
+        """正在合成的这一段还要不要：被打断、或者已经是新的一轮，就不要了。"""
+        return bool(self.conn.client_abort) or getattr(self, "current_sentence_id", None) != self.conn.sentence_id
+
+    def _stream_segment(self, text, original_text, opus_handler) -> Optional[int]:
+        """[xiaozhi-hub] 边合成边解码、加增益、编码、放出去，不等整段收完。
+
+        返回 None：这一段处理完了（放完，或者被打断不用放了）。
+        返回字节数：没放完，已经放出去这么多 PCM（0 是还没出声），调用方整段合成后从这里接着放。"""
+        rate = self.conn.sample_rate
+        key = tts_phrase_cache.key(self, text, rate)
+        if tts_phrase_cache.get(key) is not None:
+            return 0
+        chunks = self.stream_mp3(text)
+        if chunks is None:
+            return 0
+        frame = rate * 60 // 1000 * 2       # 只按整帧（60 毫秒）往外放，断了好接
+        sid = getattr(self, "current_sentence_id", None)
+        gain = pcm_gain.GainStream(self.post_gain, rate)
+        played, packets, pending, whole = 0, 0, b"", []
+        t0, first = time.monotonic(), None
+
+        def emit(pcm):
+            nonlocal played, packets, first
+            if first is None:
+                first = time.monotonic() - t0
+                self.tts_audio_queue.put((SentenceType.FIRST, None, original_text, sid))
+
+            def one(packet):
+                nonlocal packets
+                packets += 1
+                opus_handler(packet)
+
+            pcm_to_data_stream(pcm, is_opus=True, callback=one, sample_rate=rate, opus_encoder=self.opus_encoder)
+            played += len(pcm)
+
+        try:
+            with mp3_decode.Mp3Stream() as decoder:
+                for data in chunks:
+                    if self._segment_stale():
+                        logger.bind(tag=TAG).info(f"合成中被打断，不再合成: {original_text[:20]}")
+                        return None
+                    pcm = decoder.feed(data)
+                    if not pcm:
+                        continue
+                    if decoder.rate != rate or decoder.channels != 1:
+                        raise ValueError(f"声音格式不对（{decoder.rate} Hz，{decoder.channels} 声道）")
+                    pcm = gain.feed(pcm)
+                    whole.append(pcm)
+                    pending += pcm
+                    ready = len(pending) // frame * frame
+                    if ready:
+                        emit(pending[:ready])
+                        pending = pending[ready:]
+                pcm = gain.finish()
+                whole.append(pcm)
+                pending += pcm
+                if pending:
+                    emit(pending)
+            if not packets:
+                raise ValueError("没有收到声音")
+        except Exception as e:  # noqa: BLE001 —— 边播只是更快的路，出什么错都退回整段合成
+            logger.bind(tag=TAG).warning(
+                f"边合成边播没成（已放 {played / 2 / rate:.1f} 秒），整段重新合成: {type(e).__name__} {e}")
+            return played
+        finally:
+            chunks.close()
+        tts_phrase_cache.put(key, b"".join(whole))
+        health.record("tts", True)
+        logger.bind(tag=TAG).info(f"本段合成 {packets} 包（边合成边播，{first * 1000:.0f} 毫秒出声）: {original_text[:20]}")
+        return None
+
     def _synthesize_pcm(self, text, sample_rate) -> Optional[bytes]:
         """[xiaozhi-hub] 合成一段（已清理、已替换词的文本）并解码成 16 位单声道 PCM；短句先查缓存。"""
         k = tts_phrase_cache.key(self, text, sample_rate)

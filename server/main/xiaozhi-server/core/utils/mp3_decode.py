@@ -55,50 +55,78 @@ def _lib():
         return None
 
 
+def available() -> bool:
+    """这台机器能不能在进程内解码（有 libmpg123）。"""
+    return _lib() is not None
+
+
+class Mp3Stream:
+    """边收边解：feed 一块 MP3，返回到现在为止能解出来的 16 位样本（交错声道）。
+
+    一块一块喂和整段一次喂，解出来的样本完全一样。第一块解出声音后 rate、channels 才有值。
+    用完要 close()（或者用 with）。"""
+
+    def __init__(self):
+        self._lib, self._mh = _lib(), None
+        self.rate = self.channels = 0
+        if self._lib is None:
+            raise RuntimeError("没有 libmpg123")
+        self._mh = self._lib.mpg123_new(None, ctypes.byref(ctypes.c_int()))
+        if not self._mh:
+            raise RuntimeError("libmpg123 初始化失败")
+        self._lib.mpg123_format_none(self._mh)
+        for r in _RATES:
+            self._lib.mpg123_format(self._mh, r, MPG123_MONO | MPG123_STEREO, MPG123_ENC_SIGNED_16)
+        if self._lib.mpg123_open_feed(self._mh) != MPG123_OK:
+            self.close()
+            raise RuntimeError("libmpg123 打开失败")
+        self._out = ctypes.create_string_buffer(65536)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        mh, self._mh = self._mh, None
+        if mh:
+            self._lib.mpg123_delete(mh)
+
+    def feed(self, data: bytes) -> bytes:
+        lib, out, done = self._lib, self._out, ctypes.c_size_t()
+        src, size = ctypes.create_string_buffer(data, len(data)), len(data)
+        chunks = []
+        while True:
+            ret = lib.mpg123_decode(self._mh, src, size, out, len(out), ctypes.byref(done))
+            src, size = None, 0
+            if done.value:
+                chunks.append(ctypes.string_at(out, done.value))
+            if ret == MPG123_NEW_FORMAT:
+                rate, channels, enc = ctypes.c_long(), ctypes.c_int(), ctypes.c_int()
+                lib.mpg123_getformat(self._mh, ctypes.byref(rate), ctypes.byref(channels), ctypes.byref(enc))
+                self.rate, self.channels = rate.value, channels.value
+            elif ret in (MPG123_NEED_MORE, MPG123_DONE):
+                return b"".join(chunks)
+            elif ret != MPG123_OK:
+                raise ValueError(f"MP3 解码失败（{ret}）")
+
+
 def _decode(data: bytes):
-    """MP3 → (int16 单声道样本, 采样率)；失败返回 None。"""
-    lib = _lib()
-    if lib is None or not data:
-        return None
-    err = ctypes.c_int()
-    mh = lib.mpg123_new(None, ctypes.byref(err))
-    if not mh:
+    """MP3 → (float32 单声道样本, 采样率)；失败返回 None。"""
+    if _lib() is None or not data:
         return None
     try:
-        lib.mpg123_format_none(mh)
-        for r in _RATES:
-            lib.mpg123_format(mh, r, MPG123_MONO | MPG123_STEREO, MPG123_ENC_SIGNED_16)
-        if lib.mpg123_open_feed(mh) != MPG123_OK:
-            return None
-        src = ctypes.create_string_buffer(data, len(data))
-        out = ctypes.create_string_buffer(65536)
-        done = ctypes.c_size_t()
-        chunks = []
-        rate, channels = ctypes.c_long(), ctypes.c_int()
-        enc = ctypes.c_int()
-        fed = False
-        while True:
-            if fed:
-                ret = lib.mpg123_decode(mh, None, 0, out, len(out), ctypes.byref(done))
-            else:
-                ret = lib.mpg123_decode(mh, src, len(data), out, len(out), ctypes.byref(done))
-                fed = True
-            if done.value:
-                chunks.append(out.raw[: done.value])
-            if ret == MPG123_NEW_FORMAT:
-                lib.mpg123_getformat(mh, ctypes.byref(rate), ctypes.byref(channels), ctypes.byref(enc))
-            elif ret in (MPG123_NEED_MORE, MPG123_DONE):
-                break
-            elif ret != MPG123_OK:
-                return None
-        if not chunks or not rate.value:
-            return None
-        pcm = np.frombuffer(b"".join(chunks), dtype=np.int16)
-        if channels.value == 2:
-            pcm = pcm.reshape(-1, 2).mean(axis=1)
-        return pcm.astype(np.float32), rate.value
-    finally:
-        lib.mpg123_delete(mh)
+        with Mp3Stream() as stream:
+            pcm = np.frombuffer(stream.feed(data), dtype=np.int16)
+            rate, channels = stream.rate, stream.channels
+    except (RuntimeError, ValueError):
+        return None
+    if not len(pcm) or not rate:
+        return None
+    if channels == 2:
+        pcm = pcm.reshape(-1, 2).mean(axis=1)
+    return pcm.astype(np.float32), rate
 
 
 @lru_cache(maxsize=8)

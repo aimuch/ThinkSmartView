@@ -3,6 +3,7 @@ import uuid
 import edge_tts
 from datetime import datetime
 from core.providers.tts.base import TTSProviderBase
+from core.utils import edge_link, mp3_decode
 
 
 class TTSProvider(TTSProviderBase):
@@ -40,6 +41,31 @@ class TTSProvider(TTSProviderBase):
         if self.volume > 0 and delete_audio_file and self.audio_file_type == "mp3":
             self.post_gain = 1 + self.volume / 100
             self.edge_volume = "+0%"
+        # [xiaozhi-hub] 边合成边播：一条连接连着合成多句，收到第一块就开始放（core/utils/edge_link.py）。stream: false 关掉
+        self._link = None
+        if (config.get("stream", True) and delete_audio_file and self.audio_file_type == "mp3"
+                and edge_link.SUPPORTED and mp3_decode.available()):
+            self._link = edge_link.EdgeLink()
+
+    def warm(self):
+        """[xiaozhi-hub] 听到说话了：先把合成的连接建好（在事件循环里调，可以每帧都调）。"""
+        if self._link:
+            self._link.warm()
+
+    def stream_mp3(self, text):
+        """[xiaozhi-hub] 边合成边给 MP3；不能这样合成时返回 None（设备要别的采样率、文字太长）。"""
+        if self._link is None or self.conn.sample_rate != edge_link.SAMPLE_RATE:
+            return None
+        try:
+            ssml = edge_link.build_ssml(text, self.voice, self.edge_rate, self.edge_volume, self.edge_pitch)
+        except ValueError:
+            return None
+        return self._link.stream(self.conn.loop, ssml)
+
+    async def close(self):
+        await super().close()
+        if self._link:
+            await self._link.close()
 
     def generate_filename(self, extension=".mp3"):
         return os.path.join(
