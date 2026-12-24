@@ -26,8 +26,8 @@ from core.utils.atomic_file import write_json
 # ---------------------------------------------------------------- 文字整理
 
 PUNCT = re.compile(r"[\s，,。．.!！?？、~～…·:：;；\"'“”‘’（）()\[\]【】<>《》]+")
-LEAD = re.compile(r"^(?:小麦小麦|小麦)?(?:请|麻烦你?|帮我|帮忙|给我|你|就|那就|那)*")
-TAIL = re.compile(r"(?:一下|一下子|吧|呀|啊|哦|呢|啦|好吗|好不好|行吗|可以吗|谢谢你?|小麦)+$")
+LEAD = re.compile(r"^(?:嗯|呃|诶|哎|唉)*(?:小麦小麦|小麦)?(?:嗯|呃|诶|哎|唉|请|麻烦你?|帮我|帮忙|给我|你|就|那就|那)*")
+TAIL = re.compile(r"(?:一下|一下子|吧|呀|啊|哦|呢|啦|好吗|好不好|行吗|可以吗|谢谢你?|小麦|嗯|呃)+$")
 CN_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 CN_RUN = re.compile(r"[零〇一二两三四五六七八九十百]+")
 
@@ -213,7 +213,7 @@ CATEGORIES = [
     ("media", "播放、学习陪伴", "停止播放 · 别放了 · 打开学习陪伴 · 关掉学习陪伴", "好的"),
     ("music", "放歌、放视频", "放儿歌 · 放英语第3课 · 接着放英语 · 看红烧肉的视频 · 放{歌名} · 下一首 · 下一集 · 暂停 · 继续 · 单曲循环", "（按结果说）"),
     ("weather", "天气、设备状态", "今天天气怎么样 · 明天会下雨吗 · 今天最高多少度 · 湿度多少 · 空气质量怎么样 · 今天几点日落 · 设备温度多少", "（按查到的说）"),
-    ("tools", "工具箱", "打开工具箱 · 世界时钟 · 计算器 · 英语词典 · 课程表 · 汇率换算 · 吃药提醒 · 倒数日 · 潮汐", "好的"),
+    ("tools", "工具箱、打开页面", "回首页 · 打开设置 · 打开天气 · 关掉这个页面 · 打开工具箱 · 世界时钟 · 计算器 · 英语词典 · 课程表 · 汇率换算 · 吃药提醒 · 倒数日 · 潮汐", "好的"),
 ]
 CATEGORY_IDS = [c[0] for c in CATEGORIES]
 
@@ -231,6 +231,14 @@ PAGES = [  # 设备「打开页面」能去的地方（和客户端 PAGES 一致
 TOOL_WORDS = [("worldclock", r"世界时钟|时区|各地时间"), ("calc", r"科学计算器?|计算器"), ("dict", r"英语词典|英文词典|词典|查单词"),
               ("sched", r"课程表|课表"), ("fx", r"汇率换算|汇率|换算汇率"), ("meds", r"吃药提醒|吃药打卡|药的提醒"), ("cd", r"倒数日|纪念日|倒计日"), ("tide", r"潮汐表?|赶海"), ("", r"工具箱")]
 PAGE_IDS = [p[0] for p in PAGES]
+# 「打开设置」「回首页」这类：和设备 self.screen.open_page 说明里写的叫法一致，网关直接办。
+# 只收说全了的；「关掉」「专注」「返回」单说时不知道指什么，照常交给大模型
+PAGE_WORDS = [("home", r"(?:返?回|回到|返回到|去|打开|显示)(?:首页|主页|主界面|主屏幕?)"),
+              ("close", r"(?:关掉|关闭|关了|退出)(?:这个|当前)?(?:页面|界面)|(?:页面|界面)关掉"),
+              *((page, rf"(?:打开|进入)(?:{words})(?:页面?|界面)?|(?:{words})页面") for page, words in (
+                  ("settings", "设置"), ("weather", "天气"), ("work", "工作台"), ("work.repo", "仓库同步"), ("smart", "家居|米家"),
+                  ("study", "学习记录"), ("album", "(?:家庭)?相册"), ("settings.alarms", "闹钟设置"), ("settings.net", "网络设置"),
+                  ("settings.looks", "外观设置")))]
 
 DEFAULT_CUSTOM = [{
     "id": "rack", "enabled": True, "phrases": ["打开机柜", "机柜页面", "看看机柜", "打开机柜页面"],
@@ -258,6 +266,9 @@ def _builtin(t: str, now: datetime.datetime, raw: str = ""):
     for tab, words in TOOL_WORDS:
         if re.fullmatch(rf"(?:帮我)?(?:打开|看看|看一下|开一下|去)?(?:一下)?(?:{words})(?:页面?)?", t):
             return Plan("tools", "tool", "好的", tool="self.screen.open_page", args={"page": "tools." + tab if tab else "tools"})
+    for page, words in PAGE_WORDS:
+        if re.fullmatch(words, t):
+            return Plan("tools", "tool", "好的", tool="self.screen.open_page", args={"page": page})
     # ---- 日期时间
     if re.fullmatch(r"(?:现在)?(?:几点了?|几点钟|什么时间|几点几分)|现在时间|报时", t):
         return Plan("datetime", "answer", f"现在是 {now.hour}:{now.minute:02d}")
@@ -417,7 +428,7 @@ def _music(t: str, raw: str = ""):
         return mk({"action": "prev"}, "上一首 / 上一集")
     if re.fullmatch(r"暂停(?:播放|音乐|视频|1下)?|先暂停", t):
         return mk({"action": "pause"}, "暂停（没在放就交给大模型）")
-    if re.fullmatch(r"继续(?:播放|放|听|唱|看)?|接着放|接着播|接着听|接着看|恢复播放", t):
+    if re.fullmatch(r"播放|继续(?:播放|放|听|唱|看)?|接着放|接着播|接着听|接着看|恢复播放", t):
         return mk({"action": "resume"}, "继续（没暂停就交给大模型）")
     if re.fullmatch(r"单曲循环|循环(?:这首|播放这首)|1直放这首|重复这首", t):
         return mk({"action": "mode", "mode": "one"}, "单曲循环")

@@ -361,6 +361,8 @@ sequenceDiagram
 
 ## 11. 后台的设备状态和 DSH
 
+后台页面的脚本和样式长期缓存（`core/admin/assets.py`）：页面里的地址带内容摘要（`/admin/ui/x.js?v=摘要`），文件变了地址就变；页面本身每次用 ETag 问一声，没变只回 304。都是压缩好放在内存里发，接口的回复仍然不许缓存。
+
 设备只在对话时连着 WebSocket，说完就断开，所以后台不能按「连着」算在线。设备每 10 秒查一次待汇报（`/kiosk/reports`），顺便带上客户端版本，网关记下最近一次的时间（`core/admin/presence.py`）：连着 WebSocket 是对话中，35 秒内有心跳是待机，再久是离线。
 
 DSH 没有常驻进程：每句话起一个 `dsh --profile headless`，用 `--session-id` 接着这台设备上一轮的对话。

@@ -235,3 +235,20 @@ def test_one_weather_item(monkeypatch):
     assert ask("humidity") == "现在外面湿度 61%。" and ask("sunset") == "今天日落是 17:02。" and ask("sunrise") == "今天日出是 06:51。"
     assert ask("air").startswith("现在空气") and "PM2.5 是 20" in ask("air")
     assert "现在10度" in ask("now")
+
+
+def test_open_a_page_by_its_full_name():
+    page = lambda s: (p := plan(s)) and p.tool == "self.screen.open_page" and p.args["page"]
+    for say, want in (("回首页", "home"), ("回到首页吧", "home"), ("返回主页", "home"), ("嗯，打开设置", "settings"), ("打开天气页面", "weather"),
+                      ("打开工作台", "work"), ("看看学习记录页面", None), ("打开相册", "album"), ("关掉这个页面", "close")):
+        assert (page(say) or None) == want, say
+    assert {p for p, _ in cm.PAGE_WORDS} <= set(cm.PAGE_IDS)
+    for say in ("返回", "关掉", "首页", "专注", "设置", "打开首页的灯", "打开天气预报的网站", "关闭屏幕", "把首页改一下", "设置一个闹钟"):
+        assert not page(say), say
+
+
+def test_fillers_and_bare_play():
+    assert plan("嗯今天天气怎么样").note == "weather" and plan("呃，小麦小麦，现在几点了").kind == "answer"
+    assert plan("播放").args == {"action": "resume"}      # 没有暂停着的：设备回 pass，照常交给大模型
+    for say in ("嗯", "哎呀", "嗯嗯嗯"):
+        assert plan(say) is None, say

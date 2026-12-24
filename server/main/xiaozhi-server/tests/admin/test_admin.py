@@ -455,14 +455,47 @@ async def test_login_page_scripts(client):
     page = await client.get('/admin')
     assert page.status == 200
     names = re.findall(r'<script defer src="(/admin/ui/[^"]+)"', await page.text())
-    assert len(set(names)) == len(names) and names[-1] == '/admin/ui/startup.js'
+    assert len(set(names)) == len(names) and names[-1].startswith('/admin/ui/startup.js?v=')
     for name in names:
         response = await client.get(name)
         assert response.status == 200 and response.content_type == 'application/javascript'
-        assert response.headers['Cache-Control'] == 'no-store'
+        assert response.headers['Cache-Control'].endswith('immutable') and response.headers['Content-Encoding'] == 'gzip'
         assert (await response.text()).startswith('"use strict";')
     for name in ('unknown.js', 'index.html', 'admin_handler.py'):
         assert (await client.get('/admin/ui/' + name)).status == 404
+
+
+async def test_static_files_are_cached_by_content(client, tmp_path, monkeypatch):
+    """脚本地址带内容摘要、浏览器一直存着；页面每次问一声；改了文件地址就变。接口的回复照旧不许存。"""
+    import re
+    import shutil
+    from core.admin import admin_handler
+
+    static = tmp_path / 'static'
+    shutil.copytree(admin_handler.STATIC_DIR, static)
+    monkeypatch.setattr(admin_handler, 'STATIC_DIR', static)
+
+    async def ref(name):
+        page = await client.get('/admin')
+        assert page.headers['Cache-Control'] == 'no-cache' and page.headers['X-Frame-Options'] == 'DENY'
+        return page.headers['ETag'], re.search(rf'/admin/ui/{name}\?v=[0-9a-f]+', await page.text())[0]
+
+    etag, url = await ref('status.js')
+    same = await client.get('/admin', headers={'If-None-Match': etag})
+    assert same.status == 304 and await same.read() == b'' and same.headers['ETag'] == etag
+
+    (static / 'ui/status.js').write_text('"use strict"; // 新的', encoding='utf-8')
+    etag2, url2 = await ref('status.js')
+    assert etag2 != etag and url2 != url
+    assert (await client.get('/admin', headers={'If-None-Match': etag})).status == 200
+    new = await client.get(url2)
+    assert '新的' in await new.text() and 'immutable' in new.headers['Cache-Control']
+    old = await client.get(url)      # 旧页面来要：给现在的，但不许存
+    assert '新的' in await old.text() and old.headers['Cache-Control'] == 'no-store'
+
+    plain = await client.get(url2, headers={'Accept-Encoding': 'gzip;q=0, identity'})
+    assert 'Content-Encoding' not in plain.headers and '新的' in await plain.text()
+    assert (await client.get('/admin/api/state')).headers['Cache-Control'] == 'no-store'
 
 
 async def test_replay_login_and_fixed_window(client):

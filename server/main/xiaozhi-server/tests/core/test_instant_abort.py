@@ -321,7 +321,8 @@ def test_openai_abort_cuts_a_stalled_stream_at_once(monkeypatch):
         import httpx._client
         import openai
         monkeypatch.setattr(httpx, "Client", httpx._client.Client)
-        llm.client = openai.OpenAI(api_key="sk-test", base_url=base_url, http_client=httpx.Client())
+        llm.client = openai.OpenAI(api_key="sk-test", base_url=base_url,
+                                   http_client=httpx.Client(trust_env=False))   # 不走电脑上开着的系统代理
         got, ended = [], threading.Event()
 
         def read():

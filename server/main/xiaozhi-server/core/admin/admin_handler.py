@@ -31,7 +31,7 @@ from aiohttp import web
 
 from config.config_loader import get_project_dir
 from config.logger import setup_logging
-from core.admin import auth, backup, brand, catalog, config_store, connections, pages, pipeline, plugin_settings, presence, updater
+from core.admin import assets, auth, backup, brand, catalog, config_store, connections, pages, pipeline, plugin_settings, presence, updater
 from core.admin.grokbot import GrokBotAdmin
 from core.admin.status import _claude_version, collect_status
 from core import billing
@@ -429,8 +429,19 @@ class AdminHandler:
     # ---------- 页面与登录 ----------
 
     async def handle_index(self, request: web.Request):
-        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-        return web.Response(text=html, content_type="text/html", headers=SECURITY_HEADERS)
+        a = await self._blocking(assets.page, STATIC_DIR / "index.html")
+        return self._static(request, a, "text/html", "no-cache")
+
+    @staticmethod
+    def _static(request: web.Request, a: assets.Asset, kind: str, cache: str):
+        """后台页面、脚本、样式：能压缩就给压缩好的；浏览器手里的还是这一版就只回 304。"""
+        headers = {**SECURITY_HEADERS, "Cache-Control": cache, "ETag": f'W/"{a.tag}"', "Vary": "Accept-Encoding"}
+        if any(t.value == a.tag for t in request.if_none_match or ()):
+            return web.Response(status=304, headers=headers)
+        body = a.body
+        if assets.takes_gzip(request.headers.get("Accept-Encoding", "")):
+            body, headers["Content-Encoding"] = a.packed, "gzip"
+        return web.Response(body=body, content_type=kind, charset="utf-8", headers=headers)
 
     def _connected_ids(self):
         return [d["device_id"] for d in connections.snapshot() if d.get("device_id")]
@@ -456,8 +467,9 @@ class AdminHandler:
         path = STATIC_DIR / "ui" / name
         if not re.fullmatch(r"[a-z-]+\.(js|css)", name) or not path.is_file():
             raise web.HTTPNotFound()
+        a = await self._blocking(assets.load, path)
         kind = "text/css" if name.endswith(".css") else "application/javascript"
-        return web.FileResponse(path, headers={**SECURITY_HEADERS, "Content-Type": kind})
+        return self._static(request, a, kind, assets.FOREVER if request.query.get("v") == a.tag else "no-store")
 
     async def handle_favicon(self, request: web.Request):
         body, ctype = await self._blocking(brand.favicon, self.data_dir)
