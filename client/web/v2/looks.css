@@ -551,8 +551,12 @@ body.dash-on .dash-tabs button { padding: 0 17px; }
 body.dash-on #pillModel { display: none; }
 body.dash-on:not([data-dash="chat"]) .main { display: none; }
 body.dash-on:not([data-dash="chat"]) .dash { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 14px; min-height: 0; }
-.dash-pane { display: none; min-height: 0; gap: 14px; }
-.dash-pane.on { display: grid; }
+.dash-pane { display: none; grid-area: 1 / 1; min-width: 0; min-height: 0; gap: 14px; }
+.dash-ask { grid-row: 2; }
+/* 首页和日程一直排好版，不看时挪到屏幕外：display: none 的话每次换过来都要重新排一遍（真机 64 毫秒 → 18 毫秒） */
+.dash-pane.on, .dash-pane:is([data-dp="home"], [data-dp="plan"]) { display: grid; }
+.dash-pane:not(.on) { transform: translateX(200vw); }
+.dash-pane:not(.on) .busy { animation: none; }
 .dash-pane[data-dp="home"] { grid-template-columns: 330px minmax(0, 1fr) 320px; }
 .dash-pane[data-dp="smart"] { grid-template-columns: 280px minmax(0, 1fr); }
 .dash-pane[data-dp="plan"] { grid-template-columns: 1.2fr 1fr 1fr; align-items: start; }
@@ -735,7 +739,7 @@ img.dm-cover { object-fit: cover; background: var(--card2); } .dm-cover.mu-nocv 
   .dash-tabs button, body.dash-on .dash-tabs button { padding: 0 12px; gap: 6px; font-size: 19px; }
   body.dash-on .dash-tabs { gap: 4px; }
   body.dash-on .model-pill { display: none; }
-  .dash-pane.on { display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: none; }
+  .dash-pane.on, .dash-pane:is([data-dp="home"], [data-dp="plan"]) { display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: none; }
   .dash-pane[data-dp="home"] .dh-col { display: grid; grid-template-columns: 1fr 1fr; }
   .dash-pane[data-dp="home"] .dh-col > .dc-grow { grid-column: 1 / -1; }
   .dash-pane .dc-grow { flex: none; }
@@ -750,7 +754,7 @@ img.dm-cover { object-fit: cover; background: var(--card2); } .dm-cover.mu-nocv 
 .d-nums { grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); }
 .d-nums > div { padding: 8px 10px; } .d-nums b { font-size: 22px; } .d-nums .dm { font-size: 13px; }
 @media (orientation: portrait) {
-  .dash-pane.on > .dg, .dash-pane.on > .dc { flex: none; }
+  .dash-pane > .dg, .dash-pane > .dc { flex: none; }
   .dash-pane[data-dp="plan"] { align-items: stretch; }
 }
 
@@ -1191,7 +1195,9 @@ body.follow-window.dash-on .link { display: none; }   /* 仪表盘顶栏挤：�
 
 /* 看不见、熄屏、30 秒没事干：形象和光球的动画停在当前姿势（screen.js 的 body.calm，设计画布第 80 块）。
    :is() 里的 #calm-x 只为把优先级抬过睡眠时段那几条带 !important 的 animation（页面上没有这个 id） */
-body.calm :is(.app *, .dash *, #calm-x) { animation-play-state: paused !important; }
+/* 只点名会一直动的那几样，不写 .app *：那样每次开关 calm（开面板、换页签都会）几百个节点全部重算，真机 55 毫秒。
+   新加一直动的动画要写进来，tests/test_page_scripts.py 查着 */
+body.calm .app :is(.corona, .core, .eye, .face, .av-photo, .zzz i, .dots i, .d-orb, .busy, #calm-x) { animation-play-state: paused !important; }
 
 /* 家居：米家 | Home Assistant（设计画布第 84 块） */
 .h-src { display: inline-flex; flex: none; gap: 4px; padding: 5px; margin: 0 16px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); }

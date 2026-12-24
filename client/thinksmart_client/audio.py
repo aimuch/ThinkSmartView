@@ -91,6 +91,10 @@ class Player:
             self._chunks.append(stereo)
             self._size += len(stereo)
 
+    def idle(self):
+        """Nothing queued, and the end of the last sound has been dealt with: pull() would only give silence."""
+        return not self._chunks and not self._sounding and not self.level
+
     def pull(self, n):
         out = np.zeros((n, 2), dtype=np.float32)
         got = 0
@@ -192,6 +196,9 @@ class Background:
             self._q = np.zeros((0, 2), dtype=np.float32)
             self._primed = False
 
+    def idle(self):
+        return not self._primed and not self.level and len(self._q) < self.PRIME * OUT_RATE
+
     def pull(self, n):
         """n frames to add to the speaker's, or None when there is nothing to add."""
         with self._lock:
@@ -220,6 +227,8 @@ class Background:
 
 
 class Audio:
+    resting = False   # nothing plays, no conversation (_handle decides): the callbacks do the least they can
+
     def __init__(self, on_block):
         self.muted = False   # 静音和勿扰（设计画布第 81 块）：app 每 0.1 秒按 _silenced() 设
         self.on_block = on_block          # called on the worker thread: on_block(block, wake_block), 20 ms
@@ -228,7 +237,7 @@ class Audio:
         self.airplay = Background()       # AirPlay (airplay.py): its own queue, so a phone on Bluetooth can't interleave with it
         self.call = Background()          # the other side of a video call (intercom.py)
         self.aec = Aec(MIC_RATE, OUT_RATE)
-        self.mic_level = 0.0
+        self._block = np.zeros(1, np.float32)   # the last mic block, for mic_level
         # Echo cancellation costs ~21% of a core, so it runs only during a conversation
         # (set by the client) or while something was played in the last few seconds. The
         # canceller keeps what it learned about the room in between.
@@ -236,6 +245,11 @@ class Audio:
         self._echo = np.zeros(4)   # while playing: energy of mic, full canceller, linear one; blocks
         self._q = queue.Queue(maxsize=200)
         self._streams = []
+        # Nothing plays and no conversation: the microphone's blocks are handed over two at a time and a
+        # silent speaker callback does nothing else. Each wake-up of a thread starts with cold caches on
+        # this CPU (0.5-0.8 ms for work that takes 0.05 ms back to back), 50 times a second per thread.
+        # The wake word looks at 40 ms at a time anyway (kws.BATCH), so it hears nothing later
+        self._held = []
         self.last_in = self.last_out = 0.0   # monotonic: last mic block handled, last speaker callback
 
     def start(self):
@@ -255,11 +269,21 @@ class Audio:
         """喇叭这一路的延迟（秒）：声音交出去到真的响。"""
         return float(self._streams[1].latency) if len(self._streams) > 1 else 0.0
 
+    @property
+    def mic_level(self):
+        """RMS of the last mic block (after echo cancellation). Worked out when asked for: only a conversation does."""
+        b = self._block
+        return float(np.sqrt(np.mean(b ** 2)))
+
     def _in_cb(self, indata, _frames, _time, status):
         if status:
             log.warning('mic: %s', status)
+        self._held.append(indata[:, 0].copy())
+        if self.resting and len(self._held) < 2:
+            return
+        blocks, self._held = self._held, []
         try:
-            self._q.put_nowait(indata[:, 0].copy())
+            self._q.put_nowait(blocks)
         except queue.Full:
             pass
 
@@ -267,6 +291,9 @@ class Audio:
         self.last_out = time.monotonic()
         if status and len(self.player.late) < 100:
             self.player.late.append(str(status))
+        if self.resting and self.player.idle() and all(c.idle() for c in (self.background, self.airplay, self.call)):
+            outdata.fill(0)   # the canceller is paused too: it would only throw this silence away
+            return
         out = self.player.pull(frames)
         for channel in (self.background, self.airplay, self.call):
             bg = channel.pull(frames)
@@ -279,27 +306,32 @@ class Audio:
 
     def _work(self):
         while True:
-            block = raw = self._q.get()
+            blocks = self._q.get()
             self.last_in = time.monotonic()
-            wake_block = None
-            since_sound = time.monotonic() - max(self.player.last_sound, self.background.last_sound, self.airplay.last_sound,
-                                                 self.call.last_sound)
-            if self.aec_hold or since_sound < 3:
-                try:
-                    block = self.aec.process_near(block)
-                    if since_sound < LINEAR_AFTER:
-                        wake_block = self.aec.linear
-                        self._echo += (np.mean(raw ** 2), np.mean(block ** 2), np.mean(wake_block ** 2), 1)
-                except Exception:
-                    log.exception('echo cancellation failed')
-            else:
-                self.aec.skip_far()
-            self.mic_level = float(np.sqrt(np.mean(block ** 2)))
-            try:
-                self.on_block(block, block if wake_block is None else wake_block)
-            except Exception:
-                log.exception('mic block handler failed')
+            for block in blocks:
+                self._handle(block)
 
+    def _handle(self, block):
+        raw, wake_block = block, None
+        since_sound = time.monotonic() - max(self.player.last_sound, self.background.last_sound, self.airplay.last_sound,
+                                             self.call.last_sound)
+        cancel = self.aec_hold or since_sound < 3
+        self.resting = not cancel
+        if cancel:
+            try:
+                block = self.aec.process_near(block)
+                if since_sound < LINEAR_AFTER:
+                    wake_block = self.aec.linear
+                    self._echo += (np.mean(raw ** 2), np.mean(block ** 2), np.mean(wake_block ** 2), 1)
+            except Exception:
+                log.exception('echo cancellation failed')
+        else:
+            self.aec.skip_far()
+        self._block = block
+        try:
+            self.on_block(block, block if wake_block is None else wake_block)
+        except Exception:
+            log.exception('mic block handler failed')
 
     def stalled(self):
         """Why the audio is dead (a stream stopped, or no mic block / speaker callback for STALL

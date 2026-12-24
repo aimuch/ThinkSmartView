@@ -43,7 +43,13 @@ function apply() {
       if (selected) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     }
   });
-  document.querySelectorAll('.dash-pane').forEach(p => p.classList.toggle('on', p.dataset.dp === shown));
+  document.querySelectorAll('.dash-pane').forEach(p => {
+    const show = p.dataset.dp === shown;
+    if (show === p.classList.contains('on')) return;
+    // 藏着的页还排着版（looks.css），滚到哪儿会留着：离开时回到顶上，下次进来从头看
+    if (!show) for (const el of [p, ...p.querySelectorAll('.dg, .dp-mid')]) if (el.scrollTop) el.scrollTop = 0;
+    p.classList.toggle('on', show);
+  });
   if (window.miApi) window.miApi.visible(dash && shown === 'smart' && !document.hidden);
 }
 

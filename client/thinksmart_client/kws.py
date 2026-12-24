@@ -74,7 +74,7 @@ class Kws:
             return None
         batch = np.concatenate(self._pending)
         self._pending, self._pending_n = [], 0
-        if float(np.sqrt(np.mean(batch ** 2))) >= QUIET_RMS:
+        if float(np.dot(batch, batch)) >= QUIET_RMS ** 2 * len(batch):
             if self._hang == 0 and self._preroll:
                 self._stream.accept_waveform(rate, np.concatenate(self._preroll) * self._gain)
                 self._preroll.clear()

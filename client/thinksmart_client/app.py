@@ -229,6 +229,12 @@ def local_ip():
         return None
     return None if ip.startswith('127.') or ip == '0.0.0.0' else ip
 
+async def on_beat(period):
+    """睡到下一个整拍（period 的整数倍）。几个一直转的轮询用它就在同一刻醒，一起干完再睡：各走各的点时，
+    每次醒来缓存都是冷的（2026-12-24 客厅实测：四个轮询 2.4% → 1.5% 的一个核）。"""
+    await asyncio.sleep(period - asyncio.get_running_loop().time() % period)
+
+
 class Events:
     """Fan-out to the page's Server-Sent Events streams."""
 
@@ -1894,7 +1900,7 @@ class Client:
         """接近传感器在待机页开着时（或熄屏时）看到有人走近：系统层写 near_at，这里转给页面（「有人走近时」去选好的那页）。"""
         last = (proximity_status() or {}).get('near_at') or 0
         while True:
-            await asyncio.sleep(0.5)
+            await on_beat(0.5)
             at = (proximity_status() or {}).get('near_at') or 0
             if at and at != last:
                 last = at
@@ -1937,7 +1943,7 @@ class Client:
             if dark != self.dark:
                 self.dark = dark
                 self.events.publish('dark', {'dark': dark})
-            await asyncio.sleep(0.25)
+            await on_beat(0.2)
 
     def album_now_set(self, pid):
         self.album_now = pid if isinstance(pid, str) and hub_album.ID.fullmatch(pid) else None
@@ -4007,7 +4013,7 @@ class Client:
     async def _bluetooth_loop(self):
         paused_for = None   # the ring the phones were asked to pause for
         while True:
-            await asyncio.sleep(0.1)
+            await on_beat(0.1)
             target = self.background_target()
             self.audio.background.target = target
             self.audio.muted = self._silenced()
@@ -4729,7 +4735,7 @@ class Client:
     async def _ticker(self):
         last_level = 0.0
         while True:
-            await asyncio.sleep(0.1)
+            await on_beat(0.1)
             now = time.monotonic()
             stalled = self.audio.stalled()
             if stalled:

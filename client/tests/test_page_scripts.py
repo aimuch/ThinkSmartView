@@ -108,3 +108,29 @@ def test_no_scaling_on_press():
             if ':active' in sel and ('transform' in body or '.wk-grip' not in sel):
                 bad.append(f"{name}: {' '.join(sel.split())}")
     assert not bad, bad
+
+
+def test_calm_names_every_endless_animation():
+    """开面板、换页签都会开关 body.calm：写成 `.app *` 时几百个节点全部重算（2026-12-24 真机一次 55 毫秒），所以只点名
+    会一直动的那几样。新加一直动的动画：在首页和仪表盘里的写进 body.calm 那条，别处的写进这里的 elsewhere。"""
+    calm, endless = '', []
+    for name in ('app.css', 'looks.css'):
+        css = re.sub(r'/\*.*?\*/', '', (V2 / name).read_text(), flags=re.S)
+        for sel, body in re.findall(r'([^{}]+)\{([^{}]*)\}', css):
+            if 'body.calm' in sel:
+                calm += sel
+            if re.search(r'\banimation:[^;]*\binfinite\b', body):
+                endless += [' '.join(x.split()) for x in sel.split(',')]
+    assert '*' not in calm and len(endless) > 15
+    # 设置、WiFi、扫码、来电、响铃、照片、AirPlay 这些单独的层
+    elsewhere = ('.upd-bar', '.slide-dot', '.ring-bell', '.close.spin', '.w-spin', 'body.identify', '.call-av', '.ap-', '.photo-scan')
+    named = re.findall(r'\.[\w-]+', calm.split(':is(')[1])
+    bad = [s for s in endless if not any(n in s for n in named) and not any(e in s for e in elsewhere)]
+    assert not bad, bad
+
+
+def test_closed_sheets_do_not_restyle_their_contents():
+    """藏全屏层不用 opacity / visibility / pointer-events：这几样会传给里面每个节点（设置里一千多个）。"""
+    css = re.sub(r'/\*.*?\*/', '', (V2 / 'app.css').read_text(), flags=re.S)
+    rules = [b for s, b in re.findall(r'([^{}]+)\{([^{}]*)\}', css) if s.strip() in ('.sheet', '.sheet.on')]
+    assert len(rules) >= 2 and not any(re.search(r'opacity|visibility|pointer-events', b) for b in rules)

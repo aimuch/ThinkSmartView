@@ -262,11 +262,13 @@ body[data-state="listening"] .mic-ring { opacity: .75; }
 
 /* ---- model sheet ---- */
 .sheet { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; padding: 30px 36px 36px;
-         background: linear-gradient(160deg, var(--sheet1, #0d1433), var(--sheet2, #060a18)); opacity: 0; pointer-events: none; }
+         background: linear-gradient(160deg, var(--sheet1, #0d1433), var(--sheet2, #060a18)); transform: translateX(200vw); }
 /* 盖满整屏的层一帧出现、一帧消失，不淡入、不滑动（2026-12-13，书房逐帧实测）：屏幕网页是 CPU 画的，打开那几帧一帧要 130 多毫秒，
    0.18 秒的淡入正好画出一帧半透明（首页和设置叠在一起）＝「闪一下」，往上滑 12 像素只画出三下＝「晃一下」。
    小的东西（提示条、按钮、开关）照常有动画；整屏的规矩在 tests/test_page_scripts.py 里查着 */
-.sheet.on { opacity: 1; pointer-events: auto; }
+/* 藏着时整层挪到屏幕外，不用 opacity: 0 / pointer-events：那两样会传给里面每个节点，设置里一千多个，开关一次都要重算
+   （2026-12-24 客厅实测：45 毫秒 → 4 毫秒） */
+.sheet.on { transform: none; }
 .sheet-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 26px;
              }
 .sheet h2 { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: 1px; }
