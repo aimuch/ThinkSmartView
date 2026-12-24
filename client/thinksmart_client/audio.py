@@ -250,6 +250,11 @@ class Audio:
         for s in self._streams:
             s.start()
 
+    @property
+    def out_latency(self):
+        """喇叭这一路的延迟（秒）：声音交出去到真的响。"""
+        return float(self._streams[1].latency) if len(self._streams) > 1 else 0.0
+
     def _in_cb(self, indata, _frames, _time, status):
         if status:
             log.warning('mic: %s', status)

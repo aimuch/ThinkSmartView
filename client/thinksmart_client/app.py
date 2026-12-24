@@ -261,6 +261,7 @@ class Client:
     kids_seconds = 0.0
     kids_clips = {}
 
+    asked_at = None   # 这一轮说完的时刻（monotonic），第一段回话出声时算用了多久（health.replied）
     wake_rec = None   # a new wake word being said on the settings page: mic blocks (wake_words.py)
 
     def __init__(self, cfg):
@@ -3109,7 +3110,8 @@ class Client:
                 # not speech: the hub's note that the model calls a tool (for the screens of ESP32 boards)
                 log.info('the model calls %s', text[2:])
             elif text:
-                if self.speech_end > self.listen_since:
+                self.asked_at = self.speech_end if self.speech_end > self.listen_since else None
+                if self.asked_at:
                     log.info('recognised %.1f s after the user stopped talking: %s',
                              time.monotonic() - self.speech_end, text)
                 else:
@@ -3374,6 +3376,10 @@ class Client:
             mono = self.decoder.decode(packet)
             self.reply_samples += len(mono)
             self.reply_packets += 1
+            if self.asked_at is not None:   # 这一轮的第一段声音：排在它前面的放完、再过声卡的延迟就出声
+                ahead = self.audio.player.buffered() + getattr(self.audio, 'out_latency', 0.0)
+                health.replied(time.monotonic() - self.asked_at + ahead)
+                self.asked_at = None
             self.audio.player.push(np.repeat(mono[:, None], 2, axis=1))
         except Exception:
             log.exception('cannot decode reply audio')
